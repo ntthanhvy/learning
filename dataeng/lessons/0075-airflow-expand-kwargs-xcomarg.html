@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 75 · Airflow: an XComArg straight into .expand_kwargs(), no list wrapper</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">Data Pipelines · Day 75 · ~20 min · 29 Nov 2026</p>
+<h1>Airflow: an XComArg straight into .expand_kwargs(), no list wrapper</h1>
+<p class="byline">Today's tangible win: <code>city_sla_check</code>'s <code>.expand_kwargs(list_city_configs())</code> call, already in place since Day 71, read correctly for the first time — <code>list_city_configs()</code> is itself an <code>XComArg</code>, not a plain Python list, and this lesson confirms with a real <code>DagBag</code> parse why Airflow accepts it directly with no wrapping list at all, plus the one new failure mode that only exists because of that: the upstream task returning something that isn't a list of dicts is now a run-time surprise, not a parse-time one.</p>
+
+<div class="callout"><strong>Before today — confirm Day 73's DAG still parses:</strong> today changes no code in <code>dags/city_sla_check.py</code> — Day 71 already wrote the exact shape this lesson explains. Start from a clean parse:
+<pre><code>AIRFLOW_HOME="$(pwd)/airflow_home" uv run --with "apache-airflow==3.3.1" airflow dags list-import-errors</code></pre>
+Expected: <code>No data found</code>. If <code>check_city_sla.partial(threshold_minutes=45).expand_kwargs(list_city_configs())</code> isn't in place yet, build Days 69, 71 and 73 first — today only looks harder at a line that is already there.</div>
+
+<h2>1 · The gap Day 71 and Day 73 each named and never closed</h2>
+<p>Day 71's own scope line named it directly: "an <code>XComArg</code> passed directly to <code>.expand_kwargs()</code> rather than through a plain list this project already uses." Day 73 repeated the same line almost verbatim. Both lessons treated it as something <em>not yet built</em> — a variant the project could add later. Grepped every lesson past Day 73 for <code>XComArg</code> outside scope-line prose and found nothing, confirming the gap was still open going into today.</p>
+<p>Here is the twist a close rereading of Day 71's own code turns up: the gap was never actually open as a <em>missing</em> build. <code>list_city_configs()</code> — called as a plain Python function inside the <code>@dag</code>-decorated closure, exactly how Day 71 wrote it — does not return a list at parse time at all. Calling a TaskFlow-decorated function returns an <code>XComArg</code>, a reference to "whatever this task produces once it actually runs," because at parse time no task has run yet. <code>check_city_sla.partial(threshold_minutes=45).expand_kwargs(list_city_configs())</code> has been passing an <code>XComArg</code> straight into <code>.expand_kwargs()</code>, unwrapped, since Day 71 — this course's own three Airflow lessons since then described it as a list of dicts, because that is what it resolves to once the DAG actually runs, and the distinction never mattered for what those lessons were teaching. Today is the first lesson to look at the parse-time type directly and explain why passing it bare works at all.</p>
+
+<h2>2 · Reading <code>expand_kwargs()</code>'s own signature: a list of dicts, or one <dfn data-en="an Airflow object representing a reference to another task's return value (its XCom), created automatically whenever a TaskFlow-decorated function is called inside a DAG -- it carries no real data at parse time, only the identity of the task that will eventually produce it, and is resolved to the task's actual returned value only once that task has run" data-vn="giữ nguyên &quot;XComArg&quot; — object của Airflow đại diện cho 1 reference tới return value (XCom) của task khác, tự động tạo ra mỗi khi gọi 1 function đã decorate TaskFlow trong DAG -- nó không mang data thật ở thời điểm parse, chỉ mang identity của task sẽ sinh ra data đó, và chỉ resolve thành giá trị return thật của task đó sau khi task đó đã chạy xong">XComArg</dfn> that will resolve to one, later</h2>
+<p>Reading the installed <code>apache-airflow==3.3.1</code> package's own <code>MappedOperator.expand_kwargs()</code> method directly shows the exact type check this lesson rests on:</p>
+<pre><code><span class="kw">def</span> expand_kwargs(<span class="kw">self</span>, kwargs: OperatorExpandKwargsArgument, *, strict: <span class="kw">bool</span> = <span class="kw">True</span>) -&gt; MappedOperator:
+    <span class="kw">if</span> isinstance(kwargs, Sequence):
+        <span class="kw">for</span> item <span class="kw">in</span> kwargs:
+            <span class="kw">if</span> <span class="kw">not</span> isinstance(item, (XComArg, Mapping)):
+                <span class="kw">raise</span> TypeError(<span class="str">f"expected XComArg or list[dict], not {type(kwargs).__name__}"</span>)
+    <span class="kw">elif</span> <span class="kw">not</span> isinstance(kwargs, XComArg):
+        <span class="kw">raise</span> TypeError(<span class="str">f"expected XComArg or list[dict], not {type(kwargs).__name__}"</span>)
+    <span class="kw">return</span> <span class="kw">self</span>._expand(ListOfDictsExpandInput(kwargs), strict=strict)</code></pre>
+<p>Two branches, not one. If the argument is a <code>Sequence</code> (a plain list), every item in it must be a dict or an <code>XComArg</code> — Day 71's own hand-written <code>list_city_configs()</code> fixture, if it had been a literal list of dicts typed in by hand, would land here. The <code>elif</code> branch is the one this project has actually been exercising since Day 71: if the whole argument isn't a <code>Sequence</code> at all, it must itself be an <code>XComArg</code>, accepted bare, with no list wrapper required. Either way, the result is wrapped in the exact same <code>ListOfDictsExpandInput</code> container Day 71's own glossary entry already named — confirmed this round with a real parse that <code>city_sla_check</code>'s <code>check_city_sla</code> task has <code>expand_input.value</code> typed as <code>PlainXComArg</code>, Airflow's own internal class for "the return value of exactly one task," not a Python <code>list</code> at all.</p>
+<p>Reading <code>ListOfDictsExpandInput</code>'s own docstring in <code>airflow.sdk.definitions._internal.expandinput</code> confirms this is the documented, intended path, not an accident this project stumbled into: <em>"This is created from <code>expand_kwargs(xcom_arg)</code>."</em> The class's own author wrote the bare-<code>XComArg</code> case first.</p>
+<div class="callout">A genuinely new finding this round, not assumed from Day 71's or Day 73's own text: <code>ListOfDictsExpandInput.resolve()</code>, the method that runs once <code>check_city_sla</code>'s own instances actually execute, branches on exactly this same distinction. If the stored value is <code>Sized</code> (a real, already-known-length list) it indexes straight into it with <code>self.value[map_index]</code>. If it's an <code>XComArg</code> instead — not <code>Sized</code>, since its length is unknown until the upstream task runs — it calls <code>self.value.resolve(context)</code> to pull the real list down first, <em>then</em> checks the result is a <code>Sequence</code> at all: <code>if not isinstance(mappings, Sequence): raise ValueError(f"expand_kwargs() expects a list[dict], not {_describe_type(mappings)}")</code>. That check cannot run any earlier than this, because there is nothing to check until the upstream task has actually returned something.</div>
+
+<h2>3 · The one real consequence: a bad return type from <code>list_city_configs()</code> is now a run-time surprise, never a parse-time one</h2>
+<p>This is where today's reading earns its place as a lesson and not just a footnote. If <code>list_city_configs()</code> is edited to return something that isn't a list of dicts — say a bare dict, or a list of plain city-name strings, from a future query that forgets the <code>min_orders</code> pairing — <code>airflow dags list-import-errors</code> still prints <code>No data found</code>. The DAG parses clean every time, no matter what <code>list_city_configs()</code>'s body actually does, because at parse time <code>.expand_kwargs()</code> only ever sees the <code>XComArg</code> reference, never the real value. The <code>TypeError</code>/<code>ValueError</code> this section's code shows only fires once a task instance belonging to <code>check_city_sla</code> actually tries to resolve the mapping, deep in <code>ListOfDictsExpandInput.resolve()</code> above — which only happens on a real run.</p>
+<p>Line this up against Day 71's own already-confirmed finding about the <em>other</em> runtime-only check, the duplicate-keyword case (<code>.partial()</code> and <code>.expand_kwargs()</code>'s dicts both setting the same argument): that one was already deferred to run time because <code>.expand_kwargs()</code>'s own duplicate check lives inside <code>_get_unmap_kwargs()</code>, called per instance. Today's finding is a second, independent reason the same deferral happens for the XComArg shape specifically: there is no parse-time value to type-check in the first place, bare list or not. Two different code paths, converging on the same practical rule — a mistake inside what an upstream task returns to <code>.expand_kwargs()</code> is caught by a real run, never by a parse.</p>
+
+<h2>4 · Verify</h2>
+<p>No file changes today — Day 71's <code>dags/city_sla_check.py</code> already has this shape. Confirm the parse-time type directly, the way this lesson's own scratch work did:</p>
+<pre><code>AIRFLOW_HOME="$(pwd)/airflow_home" uv run --with "apache-airflow==3.3.1" airflow dags list-import-errors
+AIRFLOW_HOME="$(pwd)/airflow_home" uv run --with "apache-airflow==3.3.1" python3 -c "
+from airflow.models import DagBag
+bag = DagBag(dag_folder='dags')
+t = bag.dags['city_sla_check'].get_task('check_city_sla')
+expand_input = t._get_specified_expand_input()
+print('expand_input type:', type(expand_input).__name__)
+print('expand_input value type:', type(expand_input.value).__name__)
+print('upstream:', sorted(t.upstream_task_ids))
+"</code></pre>
+<p>Expected — the same structural facts this round's own scratch parse printed:</p>
+<pre><code>expand_input type: ListOfDictsExpandInput
+expand_input value type: PlainXComArg
+upstream: ['list_city_configs']</code></pre>
+<p><code>PlainXComArg</code> is the confirmation: the stored value has been an <code>XComArg</code> reference, not a Python <code>list</code>, since the day this line was first written. The <code>upstream</code> line is unchanged from Day 71 — passing the <code>XComArg</code> bare still wires the dependency on <code>list_city_configs</code> exactly the same way a list containing it would.</p>
+
+<div class="interview">
+<p><strong>Q: "Your DAG calls <code>.expand_kwargs(list_city_configs())</code> with no list around it — isn't <code>.expand_kwargs()</code> supposed to take a list of dicts?"</strong> A strong answer, out loud: <em>"It takes either one — a plain list, or a single XComArg that will resolve to a list once its task runs. Calling a TaskFlow-decorated function inside a DAG never returns real data at parse time, because no task has executed yet; it returns an XComArg, a reference to that task's eventual return value. Airflow's own expand_kwargs() signature checks for exactly that case: if what you pass isn't a Sequence, it has to be an XComArg, accepted bare. So the DAG I've had since an earlier lesson was already doing this the whole time, and I only recently traced through why it parses. The real consequence is where the type check lands: a plain list gets checked when the file is parsed, but an XComArg can't be checked until the task that produces it has actually run and returned something — so if that upstream task ever returns the wrong shape, like a bare dict instead of a list of dicts, the DAG still parses clean, and the failure only shows up on a real run."</em> The signal: not treating the bare-<code>XComArg</code> call as unusual syntax, and naming exactly where its one real cost lands — a parse-time guarantee that quietly becomes a run-time one.</p>
+</div>
+
+<h2>Scope line</h2>
+<p>This lesson covers reading <code>.expand_kwargs()</code>'s own two accepted argument shapes — a list (of dicts or <code>XComArg</code>s) or a bare <code>XComArg</code> — against the exact call this project's <code>city_sla_check</code> DAG has used since Day 71, and the one consequence that follows: a bad upstream return type is now caught only at run time. It does not cover changing <code>list_city_configs()</code> to actually query <code>stg_orders</code> for real per-city volume (still the TODO Days 69, 71 and 73 each left in place), templating <code>map_index_template</code> from a task's own return value rather than its input <code>op_kwargs</code> (Day 73's own named follow-up, still open), or <code>max_active_tis_per_dag</code>-style concurrency limits on a mapped task (named by Day 71, still out of scope). No live Airflow metadata database was reachable this sandbox round (the standing <code>airflow db migrate</code>/<code>airflow dags test</code> approval gate, unavailable again, now forty-one rounds, 35-75), so the actual run-time <code>ValueError</code> this lesson describes for a malformed upstream return rests on a direct read of <code>ListOfDictsExpandInput.resolve()</code>'s own source, confirmed only at the parse-time level with a real <code>DagBag</code>, not with a live task instance actually failing that way.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory — no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="Confirmed this round by reading the installed apache-airflow==3.3.1 package's own expand_kwargs() method directly: calling a TaskFlow-decorated function inside a DAG returns an XComArg, a reference to that task's eventual return value, never real data, since no task has executed yet at parse time. expand_kwargs()'s own signature explicitly accepts a bare XComArg as an alternative to a list, which is exactly what list_city_configs() -- a function call, not a literal list -- has produced since Day 71.">
+    <p class="stem">What type does calling <code>list_city_configs()</code> actually produce when parsed inside the DAG, before any task runs?</p>
+    <button class="opt" data-ok>an XComArg: a reference to that task's future return value</button>
+    <button class="opt">a literal Python list of four dicts, already fully resolved</button>
+    <button class="opt">a plain string naming the task, used only for logging</button>
+  </div>
+  <div class="q" data-why="Confirmed this round by reading ListOfDictsExpandInput.resolve() directly: when the stored value is Sized (an already-known list), it indexes straight in; when it's an XComArg instead, its length is unknown until the upstream task runs, so resolve() must call the XComArg's own .resolve(context) first to get the real value, then check that result is a Sequence at all -- a check that has nothing to examine until that call returns.">
+    <p class="stem">Why can't Airflow check whether an XComArg passed to <code>.expand_kwargs()</code> will resolve to a list of dicts at parse time?</p>
+    <button class="opt" data-ok>its real value doesn't exist until the upstream task runs</button>
+    <button class="opt">Airflow deliberately skips all type checks for every TaskFlow task</button>
+    <button class="opt">XComArg objects are always already fully resolved lists, by definition</button>
+  </div>
+  <div class="q" data-why="This is today's actual new consequence, distinct from Day 71's duplicate-keyword finding: a plain list argument to expand_kwargs() has every item type-checked the moment the file is parsed, so a bad item is a parse-time TypeError. A bare XComArg has nothing to check until the upstream task actually returns a value, so the identical kind of mistake -- the upstream task returning the wrong shape -- only surfaces once a real task instance tries to resolve it, well after the DAG has already parsed clean.">
+    <p class="stem">If <code>list_city_configs()</code> is edited to return a bare dict instead of a list of dicts, when does that mistake actually surface?</p>
+    <button class="opt" data-ok>only once a real check_city_sla instance tries to resolve it</button>
+    <button class="opt">immediately, the very next time the DAG file is parsed</button>
+    <button class="opt">never; Airflow silently wraps any return value in a list</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> Airflow's own <a href="https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/dynamic-task-mapping.html">Dynamic Task Mapping</a> doc, this course's citation since Day 69 and reused by Days 71 and 73 for later sections of the same page, documents <code>expand_kwargs()</code> accepting an <code>XComArg</code> directly as well as a list. Not fetched live this round (<code>WebFetch</code> returned a permissions error with no grant available in this sandbox session, the same recurring "no working <code>WebFetch</code> tool" gap Days 17, 23, 26, 31, 34, 35, 45, 54, 56, 69, 71 and 73 each hit) — today's behavioral claims instead came from reading the installed <code>apache-airflow==3.3.1</code> package's own <code>MappedOperator.expand_kwargs()</code> method and <code>ListOfDictsExpandInput</code> class (in <code>airflow.sdk.definitions._internal.expandinput</code>) directly, confirmed against a real <code>DagBag</code> parse of this project's own unmodified <code>city_sla_check.py</code>. Confirm the doc's own wording on this exact distinction against the live page before quoting it verbatim in an interview.</p>
+
+<p class="next">New terms today are added to the <a href="../reference/glossary.html">glossary</a> under Day 75.<br>
+<strong>Next up:</strong> this round closed the last of Day 71's and Day 73's shared named follow-ups (the <code>XComArg</code>-into-<code>.expand_kwargs()</code> half; templating <code>map_index_template</code> from a task's own return value, Day 73's other half, remains open). Day 70's dbt follow-up (model-level constraints for a composite key) remains blocked — this project's tables still have no genuine composite-key use case. The <code>airflow db migrate</code>/<code>airflow dags test</code> approval-gate block remains the standing, unresolved environment limitation (now forty-one rounds, 35-75) — still worth a human granting it once. With today's round, Airflow has had three of the last four rounds' fresh-gap attention (71, 73, 75); a future round's gap-scan should weigh dbt or Kafka next, or whichever named follow-up or learner signal turns up first, rather than assuming any one of the three by default.<br><br>
+💬 Anything unclear — why a parse-time guarantee becomes a run-time one here, or what <code>list_city_configs()</code>'s real query should look like? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

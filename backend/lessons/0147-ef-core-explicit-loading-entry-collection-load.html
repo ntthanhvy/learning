@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 147 · The loading strategy that waits for a decision</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+<p class="kicker">Backend Foundations · Lesson 147 · ~20 min</p>
+<h1>The loading strategy that waits for a decision</h1>
+<p class="byline">Lesson 106 named two ways to get a navigation property populated: lazy loading's hidden query-per-access, and <code>Include()</code>'s eager, all-up-front JOIN. Both lessons 106 and 146 then named a third strategy and deferred it: what if the query that loaded the parent entity ran before you knew whether you'd need the related data at all? That's today's lesson — <dfn data-en="an EF Core loading strategy where a related navigation property is fetched on demand, via a separate explicit call (DbContext.Entry(entity).Collection/Reference(...).Load()), issued only when code decides it actually needs the data -- distinct from eager loading's always-fetch-upfront Include() and lazy loading's automatic-on-first-access query" data-vn="explicit loading -- chiến lược load của EF Core, trong đó navigation property được fetch theo yêu cầu, qua 1 lời gọi riêng rõ ràng (DbContext.Entry(entity).Collection/Reference(...).Load()), chỉ gọi khi code thực sự quyết định cần dữ liệu đó -- khác với eager loading (Include(), load sẵn từ đầu) và lazy loading (tự động query khi vừa chạm property lần đầu)">explicit loading</dfn>, the loading strategy you trigger yourself, by name, after the parent is already in hand.</p>
+
+<h2>1 · The question explicit loading answers: "do I even need this?"</h2>
+<p><code>Include()</code> commits to fetching a navigation before the query runs — right or wrong, the JOIN happens. Lazy loading commits to nothing, but fires without asking, the moment code happens to touch the property. Explicit loading sits between those two: fetch the parent first, decide afterward, in C#, whether a given navigation is worth a second round trip at all:</p>
+<pre><code><span class="kw">var</span> blog = <span class="kw">await</span> context.Blogs
+    .SingleAsync(b =&gt; b.BlogId == 1);   <span class="kw">// no Include() -- Posts is not fetched here</span>
+
+<span class="kw">if</span> (needsPostCount) {
+    <span class="kw">await</span> context.Entry(blog)
+        .Collection(b =&gt; b.Posts)
+        .LoadAsync();                   <span class="kw">// fetched only if this branch runs</span>
+}</code></pre>
+<p><code>context.Entry(blog)</code> is the same <dfn data-en="the EF Core DbContext method that returns an EntityEntry (or typed EntityEntry&lt;T&gt;) wrapping one already-tracked entity, giving access to its change-tracking state and its navigation properties for explicit loading -- the entity must already be loaded/tracked before Entry() is called on it" data-vn="Entry() -- method của DbContext trả về EntityEntry (hoặc EntityEntry&lt;T&gt; có kiểu) bọc quanh 1 entity đã được track, cho phép truy cập change-tracking state và navigation property để explicit load -- entity phải được load/track trước khi gọi Entry() lên nó">Entry()</dfn> API Lesson 139's audit-logging lesson used to read an entity's change-tracker state; here it's the entry point for loading, not auditing. <code>.Collection(b =&gt; b.Posts)</code> names which navigation to act on, and <code>.LoadAsync()</code> is the command that actually issues the query — nothing above the <code>if</code> ever asked the database about posts.</p>
+
+<h2>2 · One entity in, one navigation at a time</h2>
+<p>Explicit loading only works on an entity that's already tracked — <code>context.Entry(blog)</code> has nothing to wrap if <code>blog</code> was never loaded through this context in the first place (a brand-new, un-saved object, or one loaded via <code>AsNoTracking()</code>, has no tracker entry to call <code>.Load()</code> against). And it loads one navigation per call: a collection navigation uses <code>.Collection(...)</code>, a single-valued reference navigation uses <code>.Reference(...)</code> instead:</p>
+<pre><code><span class="kw">await</span> context.Entry(blog)
+    .Reference(b =&gt; b.Owner)
+    .LoadAsync();</code></pre>
+<p>Two navigations on the same blog — <code>Posts</code> and <code>Owner</code>, say — need two separate <code>.Load()</code> calls, two separate round trips. That's the direct trade against <code>Include()</code>: eager loading can fold several navigations into fewer round trips (or deliberately split them via Lesson 146's <code>AsSplitQuery()</code>); explicit loading always costs one round trip per navigation, paid only for the ones actually requested.</p>
+
+<h2>3 · Querying a navigation without loading it into memory</h2>
+<p><code>.Load()</code> fetches every related row and keeps them in memory, same as <code>Include()</code> would have. Sometimes the question isn't "give me the rows," it's "give me one number about the rows" — and loading everything just to call <code>.Count()</code> in C# wastes exactly the round trip explicit loading was supposed to avoid. <code>.Query()</code> hands back a LINQ query over the navigation instead of loading it, so further operators run as part of the SQL, not after:</p>
+<pre><code><span class="kw">var</span> postCount = <span class="kw">await</span> context.Entry(blog)
+    .Collection(b =&gt; b.Posts)
+    .Query()
+    .CountAsync();</code></pre>
+<p>That generates a <code>SELECT COUNT(*)</code>-shaped query scoped to this blog's posts — not a full fetch followed by counting in memory. The same <code>.Query()</code> result composes with any other LINQ operator, including filtering the related rows down before anything is materialized:</p>
+<pre><code><span class="kw">var</span> goodPosts = <span class="kw">await</span> context.Entry(blog)
+    .Collection(b =&gt; b.Posts)
+    .Query()
+    .Where(p =&gt; p.Rating &gt; 3)
+    .ToListAsync();</code></pre>
+<p><code>goodPosts</code> here holds only the matching posts — a different, smaller set than <code>blog.Posts</code> would hold after a plain <code>.LoadAsync()</code>. <code>.Query()</code> is explicit loading's own escape hatch for exactly the case <code>Include()</code> can't express: filtering or aggregating a navigation's contents as part of the fetch, instead of pulling the whole collection down first.</p>
+
+<div class="callout"><strong>Frontend-habit trap:</strong> this looks like lazy loading with extra typing — both wait until some runtime condition before fetching. The difference is who's in control of when the query fires. Lazy loading fires the instant a property getter runs, wherever that happens to be in the call stack, including inside a serializer or a log statement nobody meant as a trigger. Explicit loading only fires on a line of code that says <code>.Load()</code>, in a spot a reader can actually find. Same "fetch it later" shape frontend state management also uses (don't fetch a tab's data until that tab is opened); the EF Core version makes the trigger a visible method call instead of a reactive side effect.</div>
+
+<h2>4 · Picking a strategy, not defaulting into one</h2>
+<p>Three strategies, three different answers to "when does the query for this navigation run":</p>
+<table class="cmp">
+<thead><tr><th></th><th>Lazy loading</th><th>Eager loading (<code>Include()</code>)</th><th>Explicit loading</th></tr></thead>
+<tbody>
+<tr><th>When the query fires</th><td>automatically, on first property access</td><td>upfront, as part of the original query</td><td>on a line of code that says so</td></tr>
+<tr><th>Round trips for N navigations</th><td>up to N, hidden in the access pattern</td><td>as few as one JOIN (or split, Lesson 146)</td><td>one per navigation actually called</td></tr>
+<tr><th>Needs the parent already tracked?</th><td>yes</td><td>no -- fetched in the same query</td><td>yes -- <code>Entry()</code> wraps an existing tracked entity</td></tr>
+<tr><th>Best fit</th><td>rarely the right default (Lesson 106)</td><td>related data you know you'll need</td><td>related data needed only sometimes, decided in C#</td></tr>
+</tbody>
+</table>
+<p>Lesson 106 already made the case against defaulting to lazy loading: the query is invisible at the call site, which is how a one-line property read turns into N+1. Explicit loading doesn't remove that same "maybe I don't need this" judgment call — it just moves the decision to a place you can read, review, and reason about, at the cost of writing the <code>if</code> and the <code>.Load()</code> call by hand instead of getting it for free from a property access.</p>
+
+<div class="interview">
+<p><strong>Q: "When would you reach for explicit loading instead of just always using Include()?"</strong> A strong answer, out loud: <em>"When whether I need a navigation at all depends on something I only know after the parent query runs — a feature flag, a role check, a branch in the handler. Include() commits to the JOIN before any of that is known, so I'd either overfetch on the branches that don't need it, or write two near-duplicate queries. Entry(entity).Collection(...).LoadAsync() lets me fetch it only on the branch that needs it, one round trip, only when called. If I only need an aggregate over the related rows — a count, a filtered subset — I'd reach for Query() off that same Entry() call instead of Load(), so the aggregation happens in SQL instead of after pulling everything into memory."</em> The signal: naming the conditional-fetch use case specifically, not just "it's lazy loading but on purpose," and knowing Query() exists as the non-materializing option.</p>
+</div>
+
+<h2>Scope line</h2>
+<p>This lesson covers <code>Entry().Collection()/Reference().Load()</code>/<code>LoadAsync()</code>, the requirement that the entity already be tracked before calling <code>Entry()</code> on it, and <code>Query()</code> as the non-materializing alternative for aggregating or filtering a navigation without loading it whole. It does not cover one-to-one (reference) navigations under <code>AsSplitQuery()</code> (Lesson 146 already noted these always load via JOIN regardless of split/single mode), EF Core's own automatic-navigation-fixup behavior when a separately-queried entity happens to match a tracked one (named in the primary source, not demonstrated here), or any further query-compilation internals.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory, with no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="Explicit loading fetches a navigation only when a line of code calls Entry(entity).Collection/Reference(...).Load(), after the parent entity is already in hand -- so whether the related data is fetched at all can depend on a runtime decision made in C#, unlike Include() which commits to the JOIN before the query even runs.">
+    <p class="stem">What question does explicit loading let you answer that <code>Include()</code> cannot?</p>
+    <button class="opt" data-ok>whether to fetch a navigation at all, decided afterward</button>
+    <button class="opt">whether a navigation property exists on that one entity</button>
+    <button class="opt">whether the database connection pool still has room left</button>
+    <button class="opt">whether a given SQL column allows storing null values</button>
+  </div>
+  <div class="q" data-why="DbContext.Entry(entity) wraps an entity that EF Core is already tracking, giving access to its change-tracking state and navigation properties for explicit loading. An entity that was never loaded through this context -- a brand-new unsaved object, or one fetched via AsNoTracking() -- has no tracker entry for Entry() to wrap, so explicit loading has nothing to act on.">
+    <p class="stem">Why must <code>context.Entry(blog)</code> be called on an already-tracked entity?</p>
+    <button class="opt" data-ok>Entry() wraps a tracked entity's existing change-tracker entry</button>
+    <button class="opt">Entry() always permanently deletes any untracked entity found</button>
+    <button class="opt">untracked entities cannot ever be serialized into JSON</button>
+    <button class="opt">tracked entities skip every single validation rule configured</button>
+  </div>
+  <div class="q" data-why="Query() returns a LINQ query over the navigation's contents instead of loading every related row into memory first -- further operators like CountAsync() or Where() then run as part of the generated SQL, so an aggregate or a filtered subset never requires materializing the full collection the way Load() would.">
+    <p class="stem">Why would <code>.Query().CountAsync()</code> beat <code>.LoadAsync()</code> followed by <code>.Count()</code>?</p>
+    <button class="opt" data-ok>it counts in SQL, skipping a full in-memory collection load</button>
+    <button class="opt">LoadAsync by itself always silently returns the totally wrong count</button>
+    <button class="opt">Query and Load always both run on two separate connections</button>
+    <button class="opt">CountAsync bypasses needing any entity to be tracked at all</button>
+  </div>
+  <div class="q" data-why="Lazy loading fires the instant a navigation property getter is touched, wherever that happens in the call stack -- including places nobody meant as a trigger, like a serializer or a log line. Explicit loading only fires on a line of code that explicitly calls Load() or LoadAsync(), which a reader can actually find and reason about -- the two strategies both defer the query, but differ in who controls exactly when it fires.">
+    <p class="stem">How does explicit loading differ from lazy loading, given both defer the query?</p>
+    <button class="opt" data-ok>explicit loading only fires on a visible, intentional Load() call</button>
+    <button class="opt">explicit loading cannot ever run inside any async method body</button>
+    <button class="opt">lazy loading needs an Entry() call, explicit loading does not</button>
+    <button class="opt">explicit loading always runs fully before the parent query completes</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> <a href="https://learn.microsoft.com/en-us/ef/core/querying/related-data/explicit">Microsoft Learn: Explicit Loading of Related Data — EF Core</a> — confirmed live via <code>WebFetch</code> before writing. Source for the <code>Entry().Collection()/Reference().LoadAsync()</code> code samples (sections 1-2), the automatic-navigation-fixup note on separately-queried entities (named, out of scope here), and the <code>Query()</code>-plus-<code>CountAsync()</code>/<code>Where()</code> code samples (section 3). Lesson 106's own Eager Loading and Tracking vs. No-Tracking sources still cover <code>Include()</code> and <code>AsNoTracking()</code> themselves in full and are not re-derived here; Lesson 139's <code>Entry()</code>/change-tracking material is extended here into its loading role rather than its auditing role.</p>
+
+<p class="next">All new terms are in the <a href="../reference/glossary.html">glossary</a> — click any dotted term for a popup (English first, tiếng Việt second). Builds directly on Lesson 106's eager/lazy-loading material, which named this exact follow-up and left it for later, and on Lesson 146's split-query trade-offs as the third point of comparison. <strong>Anything unclear? Ask your teacher</strong> — the agent that made this lesson. Ask in Vietnamese anytime; "tại sao" questions especially. Nếu chỗ nào chưa rõ, cứ hỏi lại bằng tiếng Việt cũng được.<br><br>
+<em>Next lesson:</em> open. Still no <code>lesson_completed</code>/quiz-outcome record exists for any lesson after 147 rounds — the honest next step remains a completion signal or a user-named track. With this pick, both of Lesson 106's and Lesson 146's own deferred loading-strategy items are now shipped; HATEOAS (Lesson 97), checked twice already (Lessons 141, 142) and rejected both times on a thin-C#-angle basis, remains worth retiring as a standing candidate unless picked deliberately as a cold-start C# feature rather than a direct port.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

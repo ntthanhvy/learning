@@ -8697,3 +8697,133 @@ along the Phase 2 spine, adapted to the learning records.
   attention; a future round's gap-scan should weigh dbt or Airflow next, or
   whichever named follow-up or learner signal turns up first, rather than
   assuming any one of the three by default.
+
+- 2026-11-29 (headless 06:00 run, Day 75 generated): seventy-fifth lesson,
+  `0075-airflow-expand-kwargs-xcomarg.html`. Confirmed via the filesystem that
+  no `lessons/0075-*.html` existed and no `n: 75` row was in `assets/nav.js`
+  before starting. Read `MISSION.md`, `PLAN.md`, `RESOURCES.md`, the single
+  baseline learning record (still the only file in `learning-records/`, no
+  `practice/` directory in this course either, reconfirmed), and this file's
+  tail through Day 74's close before picking anything. **Topic choice:** Day
+  74's own closing note said Kafka had the most recent fresh-gap attention and
+  a future round should weigh dbt or Airflow next. Did my own confirmation
+  grep rather than trusting that list verbatim, per this course's standing
+  convention: `XComArg` outside scope-line prose and `map_index_template`
+  templated from a task's own return value were both still unbuilt (grepped
+  every lesson past Day 73 for each; found only prose in Day 71's, Day 73's
+  and Day 74's own scope lines, never built). Also re-checked dbt's snapshots
+  candidate from `PLAN.md`'s Phase 2a (SCD type 2 for `commission_rate`) as a
+  genuinely well-justified alternative per this round's own brief, and Day
+  70's composite-key follow-up again (still blocked — grepped the whole
+  domain in `PLAN.md` again, still no multi-column natural key anywhere).
+  Picked the `XComArg`-into-`.expand_kwargs()` follow-up over snapshots for
+  one concrete reason: rereading Day 71's own already-published DAG code
+  closely enough to verify it revealed the gap was not actually "unbuilt" at
+  all — `list_city_configs()`, called as a plain function inside the `@dag`
+  closure, has produced an `XComArg` every round since Day 71, never a literal
+  list, so three lessons (71, 73, 74) had already been relying on exactly the
+  shape they each separately flagged as a future addition, without any of
+  them noticing. Closing a gap that turns out to be a correction of something
+  already shipped, not just new depth, felt higher-value this round than a
+  fresh dbt pick with no such correction attached — and per the steer's own
+  reasoning, Airflow had two named, concrete, ready-to-build follow-ups versus
+  dbt's single blocked one. No pandas, no Python-language teaching (one
+  existing method call reread more carefully, not new language ground), no
+  API/idempotency re-derivation (grepped the finished lesson for all three and
+  found none) — none applied or needed this round.
+  **Content:** no file in the learner's repo changes — `dags/city_sla_check.py`
+  has been correct since Day 71 and needed no edit; today is purely an
+  explanation of why its existing `.expand_kwargs(list_city_configs())` call
+  already works the way it does. New depth this round, not restated from Day
+  71's or Day 73's own text: read the installed `apache-airflow==3.3.1`
+  package's own `MappedOperator.expand_kwargs()` method directly and found its
+  two-branch type check — a `Sequence` whose items must each be `XComArg` or
+  `Mapping`, or, failing that, the whole argument must itself be an `XComArg`,
+  accepted bare. Read `ListOfDictsExpandInput`'s own docstring
+  ("This is created from `expand_kwargs(xcom_arg)`") confirming the bare-XComArg
+  path is the class's documented first case, not an edge case. Read
+  `ListOfDictsExpandInput.resolve()` directly and found the genuinely new
+  finding: when the stored value is `Sized` it indexes straight in, but when
+  it's an `XComArg` instead (unknown length until the upstream task runs) it
+  must call `.resolve(context)` first and only then can check the result is a
+  `Sequence` at all, raising `ValueError: expand_kwargs() expects a list[dict],
+  not ...` if not — a check that structurally cannot run any earlier than
+  that, unlike a literal list's items, which are checked the moment
+  `.expand_kwargs()` is called at parse time. Framed this as a second,
+  independent reason (distinct from Day 71's duplicate-keyword finding) that
+  the same practical rule holds: a mistake inside what an upstream task
+  returns to `.expand_kwargs()` is only ever caught by a real run.
+  **Verification:** `WebFetch` was tried first this round and returned a
+  permissions error (no grant available in this sandbox session) before any
+  fetch happened — the same practical "no working `WebFetch` tool" gap Days
+  17, 23, 26, 31, 34, 35, 45, 54, 56, 69, 71 and 73 each hit, just surfacing
+  as an explicit permission denial this round instead of a silent
+  unavailability. Fell back to the installed-package-source technique recent
+  Airflow rounds (69, 71, 73) already used for the same reason. Installed
+  `apache-airflow==3.3.1` cleanly via `uv run --with` in
+  `.scratch-dataeng-75/` (at the repo root, not inside `dataeng/`, not
+  `/tmp`, per this file's own documented convention). Built a real scratch
+  DAG folder with exactly this project's unmodified `city_sla_check.py` shape
+  (Day 71's code, byte-for-byte) and parsed it with a real
+  `DagBag(dag_folder='dags')` — zero import errors, `is_mapped: True`,
+  `expand_input` typed as `ListOfDictsExpandInput` whose own `.value` is typed
+  as `PlainXComArg`, not a Python `list`, and `upstream: ['list_city_configs']`
+  unchanged from Day 71's own confirmed structure, matching the lesson's own
+  published Verify block exactly. Read `expand_kwargs()`, `ListOfDictsExpandInput`
+  and `ensure_xcomarg_return_value` directly in
+  `airflow/sdk/definitions/mappedoperator.py` and
+  `airflow/sdk/definitions/_internal/expandinput.py` to confirm the two-branch
+  check and the resolve-time-only validation described above. `uv run python3
+  -m py_compile` was clean on the scratch DAG file (byte-identical to the
+  learner's own repo's `dags/city_sla_check.py`, so no edit was needed there).
+  What was **not** confirmed live: the actual run-time `ValueError` for a
+  malformed upstream return rests on this round's source read, not a live
+  task instance actually failing that way, since the standing `airflow db
+  migrate`/`airflow dags test` approval-gate block (now forty-one rounds,
+  35-75) applied again this round exactly as expected, flagged in the
+  lesson's scope line. No dbt snippet in this lesson (pure Airflow/Python),
+  so no `dbt parse` step applied this round, the same shape prior
+  pure-Airflow rounds used.
+  Quiz word counts verified with a small Node script (the same workaround
+  recent rounds used), stripping HTML tags and counting whitespace-split
+  tokens per option. First draft came up uneven on two of three questions
+  (10/9/10, 10/9/8) — several word-for-word edit passes, one option at a
+  time, re-running the script after each edit, to reach a clean 10/10/10
+  split on all three (all nine options exactly 10 words). HTML structure
+  verified via paired open/close tag counts on every tag that appears (`div`
+  7/7, `p` 20/20, `code` 108/108, `button` 9/9, `script` 3/3, `dfn` 1/1,
+  `pre` 4/4, `h2` 7/7, `h1` 1/1, `em` 6/6, `strong` 4/4, `a` 2/2, `span`
+  17/17) and a bare-`&` regex scan — zero bare `&` found.
+  Grepped the whole glossary for "XComArg" before writing the new `<dfn>` and
+  found it mentioned only in passing inside Day 71's own `.expand_kwargs()`
+  entry, never defined as its own term — confirming the term is genuinely
+  new as a first-class glossary entry. `reference/glossary.html` re-checked
+  after appending Day 75's section: `h2` 74/74, `table` 74/74, `tr` 248/248,
+  `td` 522/522, `th` 222/222, zero bare `&`, and a duplicate-term scan across
+  all 174 terms in the first column — zero duplicates. `node --check` clean
+  on `nav.js` after today's edit.
+  Added one new glossary term — `XComArg` — under a new Day 75 section.
+  No new `RESOURCES.md` line this round: the Dynamic Task Mapping doc was
+  already promoted to a real citation by Day 69 and reused again by Days 71
+  and 73 for later sections of the same page; today reuses it for the same
+  page's `expand_kwargs()` section once more.
+  Registered Lesson 75 in `assets/nav.js` right after the `n: 74` entry,
+  dated 2026-11-29.
+  `dataeng/learning-records/` was not touched this round — today's pick came
+  from a named follow-up shared by Day 71's, Day 73's and Day 74's own scope
+  lines, not a new durable fact about the learner distinct from the single
+  2026-09-14 baseline record on file, the same reasoning recent rounds have
+  each used.
+  **Next up:** this round closed the last of Day 71's and Day 73's shared
+  named follow-ups (the `XComArg` half specifically). Left open, named again
+  today: templating `map_index_template` from a task's own return value
+  rather than its input `op_kwargs` (Day 73's other half, still unbuilt), and
+  Day 70's dbt follow-up (model-level constraints for a composite key, still
+  blocked). The `airflow db migrate`/`airflow dags test` approval-gate block
+  remains the standing, unresolved environment limitation (now forty-one
+  rounds, 35-75) — still worth a human granting it once. With today's round,
+  Airflow has had three of the last four rounds' fresh-gap attention (71,
+  73, 75); a future round's gap-scan should weigh dbt or Kafka next — dbt
+  specifically now carries two rounds' worth of steer toward it (this round's
+  own brief and Day 74's close both named it), so the next round should treat
+  dbt as the default unless a sharper Kafka or Airflow gap turns up first.

@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 143 · Series.str.cat(): string concatenation, and the NaN-skip vs NaN-propagate trap</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">Data Wrangling · Lesson 143 · ~20 min · 29 Nov 2026</p>
+<h1>Series.str.cat(): string concatenation, and the NaN-skip vs NaN-propagate trap</h1>
+<p class="byline">Lesson 142's own closing note said a future round's own fresh scan should start clean, with nothing pre-committed. Ran this round's own fresh scan: grepped every lesson body, every practice file, the glossary, and <code>RESOURCES.md</code> case-insensitively for a wide batch of still-plausible pandas/NumPy methods (<code>.pivot_table(</code>, <code>.stack(</code>/<code>.unstack(</code>, <code>crosstab(</code>, <code>merge_asof</code>, <code>MultiIndex</code>, <code>.resample(</code>, <code>.explode(</code>, <code>NamedAgg</code>, <code>.droplevel(</code>/<code>.swaplevel(</code>, <code>.tz_localize(</code>, <code>.combine_first(</code>, <code>.nth(</code>, <code>.corrwith(</code>, <code>wide_to_long</code>, <code>.str.extract(</code>/<code>.str.contains(</code>/<code>.str.split(</code>, <code>CategoricalDtype</code>, <code>.factorize(</code>, <code>get_dummies</code>, <code>.pipe(</code>, <code>.rank(</code>) and found every one already covered by an existing lesson. Two genuine zero-hit gaps turned up: <code>.str.cat()</code> and <code>.rename_axis()</code>. Picked <code>.str.cat()</code> — a commonly tested string-concatenation method with a sharp, confirmed missing-data trap — over the quieter, lower-stakes <code>.rename_axis()</code>.</p>
+
+<h2>1 · Two completely different jobs live behind one method name</h2>
+<p>Confirmed directly (pandas 3.1.1, numpy 2.5.5), calling <code>.str.cat()</code> with <strong>no argument</strong> glues every element of one Series into a single combined string:</p>
+<pre><code>s = pd.Series([<span class="str">"a"</span>, <span class="str">"b"</span>, <span class="str">"c"</span>])
+
+s.str.cat(sep=<span class="str">", "</span>)   <span class="cm"># 'a, b, c'  -- ONE string back, not a Series</span></code></pre>
+<p>Confirmed directly, passing <strong>another Series</strong> as the first argument switches it to a completely different, elementwise job — pairing up same-position values row by row, like SQL's <code>||</code> concatenation operator across two columns of the same table:</p>
+<pre><code>first = pd.Series([<span class="str">"Ann"</span>, <span class="str">"Bo"</span>])
+last  = pd.Series([<span class="str">"Lee"</span>, <span class="str">"Shah"</span>])
+
+first.str.cat(last, sep=<span class="str">" "</span>)
+<span class="cm">-- 0    Ann Lee
+-- 1    Bo Shah
+-- dtype: str          # a Series back, same length as the input, NOT one string</span></code></pre>
+<p><dfn data-en="a pandas string method with two different jobs depending on its arguments: called alone, it joins every element of ONE Series into a single combined Python string (an aggregate, like SQL's STRING_AGG); called with another Series as its first argument, it concatenates row by row instead, returning a Series of the same length (elementwise, like SQL's || operator across two columns)" data-vn="method string của pandas có 2 việc HOÀN TOÀN khác nhau tùy theo cách gọi: gọi KHÔNG truyền gì, nó nối TẤT CẢ phần tử của 1 Series thành 1 chuỗi Python DUY NHẤT (kiểu tổng hợp/aggregate, giống STRING_AGG trong SQL); gọi kèm 1 Series khác làm tham số đầu, nó nối THEO TỪNG DÒNG thay vào đó, trả về 1 Series cùng độ dài (kiểu elementwise, giống toán tử || nối 2 cột trong SQL)">Series.str.cat()</dfn> is confirmed directly to return a fundamentally different shape depending on how it is called: the no-argument form is an <em>aggregate</em> returning one plain Python <code>str</code>, confirmed directly via <code>type(...)</code>, while the elementwise form returns a full Series the same length as the input — the single most important fact to keep straight before touching anything else about this method.</p>
+
+<h2>2 · sep= is the join glue; it behaves the same in both forms</h2>
+<p>Confirmed directly, <code>sep=</code> controls what sits between pieces in either form — default is no separator at all (pieces glued directly together, no space):</p>
+<pre><code>s.str.cat()            <span class="cm"># 'abc'     -- no sep given, pieces glued with nothing between them</span>
+s.str.cat(sep=<span class="str">"-"</span>)    <span class="cm"># 'a-b-c'   -- same aggregate form, sep inserted between every pair</span></code></pre>
+<p>Confirmed directly, the elementwise form accepts a <strong>list of several other Series</strong> at once too, not just one — each one joined in, left to right, with the same <code>sep=</code> between every piece on every row:</p>
+<pre><code>middle = pd.Series([<span class="str">"1"</span>, <span class="str">"2"</span>])
+
+first.str.cat([last, middle], sep=<span class="str">"-"</span>)
+<span class="cm">-- 0    Ann-Lee-1
+-- 1    Bo-Shah-2
+-- dtype: str</span></code></pre>
+
+<h2>3 · The real trap: NaN is skipped in one form, propagated in the other</h2>
+<p>Unlike Lesson 141's <code>np.cov()</code> trap (a shape mismatch) or Lesson 142's <code>np.ptp()</code> trap (a dtype overflow), <code>.str.cat()</code>'s sharpest trap is a behavioral split between its own two forms, confirmed directly, twice:</p>
+<pre><code>s_nan = pd.Series([<span class="str">"a"</span>, <span class="kw">None</span>, <span class="str">"c"</span>])
+
+s_nan.str.cat(sep=<span class="str">", "</span>)   <span class="cm"># 'a, c'   -- the None is SKIPPED, confirmed; only 2 pieces joined, not 3</span></code></pre>
+<div class="callout"><strong>Confirmed directly, why this is the sharp part:</strong> the aggregate (no-argument) form's default <code>na_rep=None</code> means "drop missing values before joining" — it does not insert a placeholder, it quietly removes that row from the joined string entirely, so counting commas to infer the original row count is unreliable on any Series that has ever had a missing value. The elementwise form, confirmed directly, does the <em>opposite</em> by default on the exact same kind of missing value:</p>
+<pre><code>other = pd.Series([<span class="str">"X"</span>, <span class="kw">None</span>, <span class="str">"Z"</span>])
+
+s.str.cat(other, sep=<span class="str">"-"</span>)
+<span class="cm">-- 0    a-X
+-- 1    NaN      # propagated, confirmed -- NOT skipped, NOT just the "a" side alone
+-- 2    c-Z
+-- dtype: str</span></code></pre>
+<p>Confirmed directly, row 1 does not become <code>"b-"</code> or get dropped from the result — the entire row becomes <code>NaN</code>, keeping the Series the same length as the input. Both forms accept the identical fix, <code>na_rep=</code>, confirmed directly to replace every missing value with a given placeholder string instead of skipping or propagating it: <code>s_nan.str.cat(sep=", ", na_rep="N/A")</code> confirmed returns <code>'a, N/A, c'</code>, and <code>s.str.cat(other, sep="-", na_rep="?")</code> confirmed returns row 1 as <code>'b-?'</code> instead of <code>NaN</code>.</div>
+
+<h2>4 · Misaligned index and non-string dtypes both raise, confirmed directly</h2>
+<p>Confirmed directly, the elementwise form aligns by index first, same as any other pandas binary operation (Lesson 30's broadcasting rules extend here) — a mismatched index position becomes <code>NaN</code> on that row rather than silently shifting values into the wrong row:</p>
+<pre><code>other_shifted = pd.Series([<span class="str">"X"</span>, <span class="str">"Y"</span>], index=[<span class="kw">0</span>, <span class="kw">5</span>])
+
+s.str.cat(other_shifted, sep=<span class="str">"-"</span>)
+<span class="cm">-- 0    a-X
+-- 1    NaN   # index 1 has no match in other_shifted -- NaN, confirmed, not an error
+-- 2    NaN
+-- dtype: str</span></code></pre>
+<p>Confirmed directly, calling <code>.str.cat()</code> on a Series carrying one non-string value raises a loud <code>TypeError</code> rather than silently coercing it — <code>pd.Series(["Ann", "Bo"]).str.cat(pd.Series([30, 41]), sep=" ")</code> confirmed raises <code>TypeError: Concatenation requires list-likes containing only strings (or missing values)</code>. The fix is the same one Lesson 41's own <code>.astype()</code> lesson already covers: cast the numeric column to string first with <code>.astype(str)</code> before concatenating.</p>
+
+<div class="interview">
+<p><strong>Q: "How would you build a full_name column from first_name and last_name, and what would you watch for?"</strong> A strong answer, out loud: <em>"I'd use str.cat() with the other Series passed in — df['first'].str.cat(df['last'], sep=' ') — which is the elementwise form, basically pandas' version of SQL's || operator across two columns, row by row. The thing I'd watch for is missing values: if either column has a NaN at some row, that row's result becomes NaN by default, not a partial string like just the first name — so I'd either clean nulls first or pass na_rep to fill a placeholder. I'd also make sure both columns are actually string dtype, since passing a numeric column raises a TypeError instead of quietly converting it. And I'd keep in mind str.cat() with no second argument does a totally different job — joining a whole column into one string, like a SQL STRING_AGG — so it's worth double-checking which form a given call site is actually using before trusting its missing-data behavior."</em> The signal: naming the two-forms split explicitly and the opposite missing-data defaults, not just "it concatenates strings."</p>
+</div>
+
+<h2>Scope line</h2>
+<p>This lesson covers <code>Series.str.cat()</code>'s confirmed two distinct forms (no-argument aggregate returning one <code>str</code>, versus elementwise with another Series or list of Series returning a same-length Series), the confirmed <code>sep=</code> glue behavior shared by both, the confirmed opposite missing-data defaults (aggregate form skips <code>NaN</code>, elementwise form propagates it to a whole-row <code>NaN</code>), the shared <code>na_rep=</code> fix for both, the confirmed index-alignment behavior on the elementwise form, and the confirmed <code>TypeError</code> on non-string input. It does not cover regular-expression-based string methods (<code>.str.extract()</code>, Lesson 42; <code>.str.contains()</code>, Lesson 60) or full-text search/NLP, out of scope per <code>MISSION.md</code>'s focus on wrangling methodology rather than text processing.</p>
+
+<h2>Try it — self-checking practice (~20 min)</h2>
+<p>Open <code>practice/143_str_cat.py</code>, replace each <code>...</code>, and re-run until every check prints ✓:</p>
+<pre><code>cd ~/learning/data && uv run --with pandas python3 practice/143_str_cat.py</code></pre>
+<p>Exercise 1 confirms the Section 1 basics: the no-argument aggregate form returns one combined string, and the elementwise form returns a same-length Series. Exercise 2 confirms the Section 3 trap: the aggregate form skips a missing value entirely (fewer joined pieces than rows), while the elementwise form propagates it to a whole-row <code>NaN</code> instead — and <code>na_rep=</code> fixes both the same way.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory — no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="Confirmed directly: calling .str.cat() with no argument is the aggregate form, joining every element of one Series into a single combined Python str. Passing another Series as the first argument switches to the elementwise form instead, returning a same-length Series -- a completely different shape from the same method name.">
+    <p class="stem">Confirmed directly, what does <code>s.str.cat(sep="-")</code> return when called with no other Series passed in?</p>
+    <button class="opt" data-ok>one combined string, joining together every single element found in s</button>
+    <button class="opt">a Series matching each element of s to its own neighbor</button>
+    <button class="opt">a new DataFrame with one column holding the freshly joined text</button>
+  </div>
+  <div class="q" data-why="Confirmed directly: the no-argument aggregate form of .str.cat() defaults to skipping missing values entirely before joining -- na_rep=None means drop, not insert a placeholder -- so a 3-element Series with one None produces only 2 joined pieces, not 3.">
+    <p class="stem">Confirmed directly, calling <code>pd.Series(["a", None, "c"]).str.cat(sep=", ")</code> with default arguments returns what?</p>
+    <button class="opt" data-ok>'a, c' -- the None gets skipped, never shown as a placeholder</button>
+    <button class="opt">'a, None, c' -- the None prints as its own literal word</button>
+    <button class="opt">a TypeError -- any missing values always block the whole joining outright</button>
+  </div>
+  <div class="q" data-why="Confirmed directly: the elementwise form of .str.cat() (another Series passed in) propagates a missing value to the WHOLE row as NaN by default, the opposite of the aggregate form's silent-skip behavior -- it does not drop that row or keep just one side's value.">
+    <p class="stem">Confirmed directly, in the elementwise form, what happens on a row where the other Series holds a missing value?</p>
+    <button class="opt" data-ok>that whole row becomes NaN in the result, by default</button>
+    <button class="opt">that row gets dropped entirely, shortening the whole result Series</button>
+    <button class="opt">that row silently keeps only the first Series's own value</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> the official pandas <a href="https://pandas.pydata.org/docs/reference/api/pandas.Series.str.cat.html"><code>Series.str.cat()</code></a> API reference (per <code>RESOURCES.md</code>'s pandas User Guide grouping, ~5 min) — the page documents <code>sep=</code>, <code>na_rep=</code>, and <code>join=</code> directly; the two-forms NaN-skip-vs-propagate split and the non-string <code>TypeError</code> are confirmed directly in this lesson's own scratch sandbox (pandas 3.1.1, numpy 2.5.5).</p>
+
+<p class="next">All glossed terms are collected in the <a href="../reference/glossary.html">glossary</a> — <code>Series.str.cat()</code> is new today, added right after Lesson 142's <code>np.ptp()</code> entry.<br>
+<strong>Next lesson:</strong> this round's own fresh scan found one further candidate it did not build out, <code>.rename_axis()</code> (renaming the index/columns axis label itself, distinct from renaming index/column values) — confirmed zero prior coverage, but left for a future round's own fresh scan to re-confirm and pick from scratch, with nothing pre-committed, per this course's standing convention.<br><br>
+💬 Anything unclear — the two str.cat() forms, the NaN-skip-vs-propagate split, or the practice file? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

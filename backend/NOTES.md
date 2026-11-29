@@ -13121,3 +13121,128 @@ rules, Lesson 49's dead-letter queues, and Lesson 35's upsert/ON
 CONFLICT remain deferred for the same reasons prior rounds have
 recorded; FluentValidation and Polly/.NET resilience libraries remain
 deliberately out of scope per MISSION.md's "concepts first" rule.
+
+## 2026-11-29 — Lesson 147: Explicit loading (EF Core's third loading strategy)
+
+Headless run. Confirmed before starting that Lesson 147 didn't already
+exist: no `lessons/0147-*.html` file on disk, and `nav.js`'s last entry
+was still `n: 146, date: "2026-11-28"` with no `n: 147` anywhere — safe
+to proceed. Read `MISSION.md` (unmodified), `RESOURCES.md`, all three
+`learning-records/` files (baseline frontend-mindset note; the
+concurrency-vocabulary gap note; the 2026-10-15 .NET-added-to-mission
+note) — none newer than mid-October, no `lesson_completed`/quiz/kata
+signal for backend beyond routine `lesson_generated` rows, so this round
+was paced as a normal sequential step, same as every recent round. Read
+the tail of `NOTES.md` (Lessons 143–146) for conventions, `nav.js`'s
+last several entries, and Lessons 0145 and 0146's full HTML as
+structural templates.
+
+Topic picked from Lesson 106's own scope line, reinforced by Lesson
+146's own closing note: explicit loading (`Entry().Collection()/
+Reference().Load()`) was named as a deferred third loading strategy —
+alongside eager `Include()` (Lesson 106) and the split-query fix
+(Lesson 146) — in both lessons' own scope lines, deferred twice running
+across 41 rounds. Confirmed via `grep` across `backend/lessons/` and
+`glossary.html` that neither "explicit loading" nor `Entry(...)
+.Collection`/`.Load()` appeared anywhere outside Lesson 106's and 146's
+own deferred-scope prose before this round — genuinely uncovered, not
+just an unpicked list item taken on faith. Did not re-check the other
+standing candidates (HATEOAS, Go's `select` arbitration, dead-letter
+queues, upsert/`ON CONFLICT`) via a fresh grep this round since this
+lesson's pick was the clear, strong, twice-deferred direct continuation
+named explicitly in the brief; carried their status forward unchanged
+from Lesson 146's own notes instead.
+
+Verification: one `WebFetch` against `learn.microsoft.com/en-us/ef/
+core/querying/related-data/explicit` confirmed, verbatim: the exact
+`context.Entry(blog).Collection(b => b.Posts).LoadAsync()` and
+`.Reference(b => b.Owner).LoadAsync()` code samples; the note that
+explicit loading only works through `DbContext.Entry(...)`, plus EF
+Core's automatic navigation-fixup behavior when a separately-queried
+entity happens to match an already-tracked one (named in the page, left
+out of this lesson's scope line, not demonstrated); and the `Query()`
+section's two exact code samples — `.Collection(b => b.Posts).Query()
+.CountAsync()` and the same `.Query().Where(p => p.Rating > 3)
+.ToListAsync()` filter example. The fetched page did not use the name
+`IsLoaded` anywhere in its ~223-word body, so that EF Core member
+(recalled from general knowledge, not from this fetch) was deliberately
+left out of the lesson rather than asserted without a confirmed primary-
+source citation — a one-source-only verification discipline check this
+round applied on itself. The lesson's four C# snippets are direct,
+renamed-or-verbatim copies of the docs' own examples, not novel logic —
+not compiled in a `dotnet` scratch project this round; `dotnet`/`go`
+tooling has required interactive approval with no user present every
+round since Lesson 103, same judgment call as Lessons 143–146, so
+verified instead by careful reading against the freshly fetched primary
+source.
+
+Quiz word counts needed a short rewrite pass to converge: first
+mechanical count (via a throwaway `node` scratch script,
+`.scratch-backend-147/check.js`, created under the repo root per this
+round's own constraint, not `/tmp`, deleted after) read Q1 9/9/8/9, Q2
+8/8/9/8, Q3 10/9/11/10, Q4 10/10/11/9 — none uniform on the first pass.
+Converged after one rewrite-and-recount pass to exactly 9/9/9/9 (Q1),
+8/8/8/8 (Q2), 10/10/10/10 (Q3), 10/10/10/10 (Q4); exactly one `data-ok`
+and four options per question confirmed the same way. Other checks via
+the same scratch script: tag balance clean on div/p/code/pre/h1/h2/em/
+strong/a/table/tr/td/th/thead/tbody/dfn/button/script (div 7/7, p
+20/20, code 56/56, pre 4/4, h1 1/1, h2 7/7, em 2/2, strong 4/4, a 2/2,
+table/tr/td/th/thead/tbody 1/1/5/5/12/12/8/8/1/1/1/1, dfn 2/2, button
+16/16, script 3/3); the lesson's two `dfn` terms (`explicit loading`,
+`Entry()`) both carry `data-en=`/`data-vn=`; zero unescaped `&`; all
+four `<pre><code>` blocks brace/paren/bracket-balanced after stripping
+tags and unescaping entities; one `<!DOCTYPE html>`/`<html>`/`</html>`;
+three script tags in gloss/quiz/nav order; `node --check` clean on
+`nav.js` (both before and after its edit), `gloss.js`, `quiz.js`.
+
+Registered Lesson 147 in `nav.js` (date 2026-11-29) right after `n:
+146`; a count of `{ n: ` entries confirmed exactly 147 total after the
+edit. Added two rows to `glossary.html` — `explicit loading` and
+`Entry()` — a duplicate-term grep confirmed no prior collision for
+either before adding, a `<tr>` count (435 before, 437 after) confirmed
+exactly two rows added, and the same grep afterward confirmed each term
+appears exactly once. No new `RESOURCES.md` line — the cited page is a
+new `learn.microsoft.com` doc not yet listed there, but following every
+recent EF-Core round's precedent it's cited inline in the lesson's own
+"Go deeper" section instead. No new `learning-records/` file — the
+topic came from Lesson 106's and 146's own standing scope-line notes,
+not a new observation about the learner; `learning-records/` still has
+no entry newer than Lesson 3.
+
+DB: `bin/record-progress backend lesson_generated --day 147 --lesson
+0147-ef-core-explicit-loading-entry-collection-load.html --detail
+'{"by":"claude-sonnet-5"}'` invoked directly as a plain relative-path
+call from the repo root, per this round's own instruction to avoid any
+literal `psql "$LEARNING_DB_URL"` pattern.
+
+`git status --short backend/` confirmed the round's diff is scoped to
+exactly `backend/assets/nav.js`, `backend/reference/glossary.html`,
+this `backend/NOTES.md` entry, and the new `backend/lessons/0147-
+ef-core-explicit-loading-entry-collection-load.html`. Scratch directory
+`.scratch-backend-147/` deleted before finishing.
+
+Candidates spotted but not picked this round, still worth checking
+fresh next time: `IsLoaded` (the `CollectionEntry`/`ReferenceEntry`
+boolean property for checking whether a navigation was already loaded
+before deciding to call `.Load()` again) — not confirmed against the
+fetched page this round (absent from its ~223-word body), worth a
+dedicated fetch of a fuller EF Core API reference page before using it
+in a lesson; the automatic navigation-fixup behavior when a separately-
+queried entity matches an already-tracked one (named in this round's
+own fetched page, out of scope here); one-to-one reference navigations
+under `AsSplitQuery()` always loading via JOIN regardless of split/
+single mode (named in Lesson 146, only referenced here, not
+re-demonstrated). With this pick, both of Lesson 106's and Lesson 146's
+own deferred loading-strategy follow-ups are now shipped (Lessons 106,
+146, 147 together cover all three EF Core loading strategies) — next
+round's own candidate survey should start fresh rather than lean on
+this list. HATEOAS (Lesson 97), checked twice already (Lessons 141,
+142) and rejected both times on a thin-C#-angle basis, remains worth
+retiring as a standing candidate unless picked deliberately as a
+cold-start C# feature rather than a direct port. Go's `select`-
+statement arbitration rules, Lesson 49's dead-letter queues, and Lesson
+35's upsert/ON CONFLICT remain deferred for the same reasons prior
+rounds have recorded, unchanged by this round since no fresh grep
+sweep was run on them; FluentValidation and Polly/.NET resilience
+libraries remain deliberately out of scope per MISSION.md's "concepts
+first" rule.

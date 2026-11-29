@@ -13671,3 +13671,121 @@
   `data/practice/142_np_ptp.py`, and this file). The scratch directory
   `.scratch-data-142/` was deleted after verification, at the repo root but
   never tracked by git.
+- 2026-11-29 generation (Lesson 143, headless run): confirmed before writing
+  anything that no `lessons/0143-*.html` existed, no `practice/143_*.py`
+  existed, and no `n: 143` entry existed in `nav.js` — not a duplicate run.
+  No `lesson_completed`/quiz/weak-spot row has ever been recorded for `data`
+  beyond routine `lesson_generated` rows, so this round continued steady
+  sequential pacing rather than reshaping format. Read `MISSION.md`
+  (unmodified), this file's own tail (Lessons 140-142), `RESOURCES.md`, the
+  sole `learning-records/` baseline file, and Lessons 141/142's own HTML
+  plus matching `practice/141_cov.py`/`practice/142_np_ptp.py` in full as the
+  structural template. Topic choice: Lesson 142's own closing note
+  explicitly said a future round's own fresh scan should start clean, with
+  nothing pre-committed — ran this round's own fresh scan accordingly,
+  grepping every lesson body, every practice file, the glossary, and
+  `RESOURCES.md` case-insensitively for a wide batch of still-plausible
+  pandas/NumPy methods: `.pivot_table(`, `.stack(`/`.unstack(`, `crosstab(`,
+  `merge_asof`/`merge_ordered`, `MultiIndex`, `.resample(`, `.explode(`,
+  `NamedAgg`, `.droplevel(`/`.swaplevel(`, `.tz_localize(`/`.tz_convert(`,
+  `.combine_first(`, `.nth(`, `.corrwith(`, `wide_to_long`,
+  `.str.extract(`/`.str.contains(`/`.str.split(`, `CategoricalDtype`,
+  `.factorize(`, `get_dummies`, `.pipe(`, `.rank(`, `.agg(`, `.transform(`,
+  `margins=`, `.sample(`, `.interpolate(`, `.first()`/`.last()`,
+  `indicator=`/`how=`. Every one of these was already covered by an
+  existing lesson. Two genuine zero-hit gaps turned up across every file
+  checked: `.str.cat()` and `.rename_axis()`. Picked `.str.cat()` over
+  `.rename_axis()` — a commonly tested string-concatenation method hiding a
+  confirmed sharp missing-data trap, versus the quieter, lower-stakes axis-
+  label-renaming method — leaving `.rename_axis()` named but not built as
+  the nearest open candidate for a future round to re-confirm from scratch.
+  Cross-checked `.str.cat()` against `MISSION.md`'s "Out of scope" list
+  before committing: not Spark/Dask/Polars, not ML/stats/visualization, not
+  orchestration, not deep NumPy — a plain pandas string method, squarely in
+  scope. Verified directly in a scratch sandbox (pandas 3.1.1, numpy 2.5.5,
+  `uv run --with pandas`) rather than trusting memory: confirmed the
+  no-argument form (`s.str.cat(sep=", ")`) returns one combined Python
+  `str` via `type(...)`, joining every element of one Series into a single
+  string, the aggregate/`STRING_AGG`-flavored form; confirmed passing
+  another Series as the first argument switches to a completely different
+  elementwise form instead, returning a Series the same length as the
+  input, confirmed via `type(...)` and `len(...)` both. Confirmed directly
+  a list of several other Series can be passed at once to the elementwise
+  form, each joined in left to right with the same `sep=` between every
+  piece. The headline trap this round's own fresh scan surfaced and
+  verified directly, twice: the two forms have OPPOSITE missing-data
+  defaults. The aggregate form's default `na_rep=None` confirmed to SKIP a
+  missing value entirely before joining — `pd.Series(["a", None,
+  "c"]).str.cat(sep=", ")` returns `'a, c'` (only 2 pieces joined, not 3),
+  confirmed directly via counting joined pieces, not a placeholder string
+  anywhere. The elementwise form confirmed to do the opposite on the
+  identical kind of missing value: `s.str.cat(other, sep="-")` where
+  `other` has a `None` at position 1 returns a Series where that whole row
+  becomes `NaN` (confirmed via `pd.isna(...)`), not dropped and not holding
+  a partial one-sided string — length stays identical to the input the
+  whole way through. Confirmed directly both forms accept the identical
+  `na_rep=` fix: `na_rep="N/A"` on the aggregate form confirmed returns
+  `'a, N/A, c'` instead of skipping; `na_rep="?"` on the elementwise form
+  confirmed fills the `NaN` row with the placeholder instead of propagating
+  it. Separately confirmed the elementwise form aligns by index first, the
+  same binary-operation alignment rule Lesson 30's broadcasting lesson
+  already established — a mismatched index position (tested with a
+  `other_shifted` Series reindexed to `[0, 5]` against a base Series
+  indexed `[0, 1, 2]`) confirmed to produce `NaN` at the unmatched row
+  rather than silently shifting values into the wrong row. Confirmed
+  directly calling `.str.cat()` on a Series holding one non-string value
+  raises `TypeError: Concatenation requires list-likes containing only
+  strings (or missing values)` rather than auto-coercing — tied this
+  directly to Lesson 41's own `.astype(str)` as the standard fix. Added
+  exactly one new glossary row, "Series.str.cat()" — directly after Lesson
+  142's `np.ptp()` entry; confirmed via a scripted tag-count check
+  (`table`/`tr`/`td`/`th`/`dfn` balanced 1/1, 225/225, 672/672, 3/3, 23/23,
+  i.e. +1 row/+3 cells/+1 dfn from Lesson 142's own confirmed 224/669/22
+  baseline) and confirmed the lesson's one `<dfn>` tag matches the
+  glossary row's embedded copy verbatim via a direct string-equality check
+  in the same script, matching the established duplicate-markup
+  convention. Also included an explicit `.interview` callout div, matching
+  this course's standing rule. Quiz word counts required several rounds of
+  trimming/padding against a scripted exact-tokenization check (not
+  hand-counted) — the first draft landed on 9/11/10, 12/13/11, and 11/10/10
+  across the three questions respectively, each mismatched, before landing
+  on exactly 11/11/11, 12/12/12, and 10/10/10, one `data-ok` per question
+  throughout. An HTML tag-balance script confirmed the lesson file fully
+  balanced on the same pass: html/head/body 1/1/1, div 6/6, p 21/21, h1
+  1/1, h2 8/8, strong 7/7, button 9/9, script 3/3, dfn 1/1, span 34/34, em
+  3/3, a 2/2, title 1/1, code 87/87, pre 8/8, with exactly one raw
+  unescaped `&&` (two raw `&` characters) inside the lesson's own
+  `cd ~/learning/data && uv run ...` shell command, appearing twice across
+  two separate `pre`/`code` blocks (the "Try it" section's own command plus
+  its restatement) — the same established exception as every prior round.
+  `node --check` confirmed `nav.js`, `gloss.js`, and `quiz.js` all still
+  parsed as valid JavaScript, both before and after adding one `n: 143`
+  entry and one `0143-str-cat` file reference to `nav.js`. The first run of
+  the shipped (unsolved) `practice/143_str_cat.py`, run directly from its
+  real `practice/` location via `uv run --with pandas python3`, printed
+  exactly 2 ✗ with no raw traceback, as expected. Building the solved copy
+  inside a scratch directory `.scratch-data-143/` (created at the repo
+  root, deleted after, never tracked by git) printed both ✓ and "All
+  green" on the first attempt, no further fixes needed. Re-ran the real
+  shipped file directly from its `practice/` location again afterward and
+  reproduced the identical original all-✗ result, confirming the solved
+  copy's edits never leaked back into the shipped baseline. `bin/record-
+  progress data lesson_generated --day 143 --lesson 0143-str-cat.html
+  --detail '{"by":"claude-sonnet-5"}'` ran successfully via direct call, no
+  workaround needed this round. This round's own fresh scan closed one of
+  the two gaps it found (`.str.cat()`) and separately named
+  `.rename_axis()` — confirmed zero prior coverage, confirmed live and in
+  scope, but deliberately left unbuilt this round to keep the lesson
+  focused on one sharp string-concatenation trap rather than bolting on an
+  unrelated axis-labeling method — a future round's own fresh scan should
+  re-confirm it from scratch rather than trust this note, per this course's
+  standing convention. No new `data/learning-records/` entry was added —
+  routine lesson, no new completion/quiz signal since mid-October. No new
+  `RESOURCES.md` line was added — the cited pandas `Series.str.cat()` API
+  reference is already covered by the existing "Docs: pandas User Guide"
+  grouping. `git status --short data/` is expected to show only the
+  intended `data/` files touched (`data/assets/nav.js`,
+  `data/reference/glossary.html`, new `data/lessons/0143-str-cat.html`, new
+  `data/practice/143_str_cat.py`, and this file). The scratch directory
+  `.scratch-data-143/` was deleted after verification, at the repo root
+  but never tracked by git.

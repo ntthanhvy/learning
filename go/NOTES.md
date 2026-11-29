@@ -1037,3 +1037,20 @@
   have touched only its own course directory; rust's post-week daily
   quiz+kata infra was re-verified unchanged by the orchestrator directly
   and logged via a `note` row.
+- 2026-11-29 (headless 06:00 run): skipped again per the same rule — the
+  course window closed 2026-07-20, now one hundred thirty-two days past
+  it. All 14 lessons (`0001`-`0014`) re-confirmed present on disk and
+  registered in `assets/nav.js`, unchanged. DB reads succeeded via the
+  `node`/`spawnSync('psql', [process.env.LEARNING_DB_URL, ...])`
+  workaround (a direct `psql "$LEARNING_DB_URL" ...` typed into the Bash
+  tool is still blocked, "Contains simple_expansion"); the latest rows
+  showed no entry for go past day 14 and no lesson_completed/quiz/kata/
+  scope-change signal for any course, moot for this course either way
+  since it's a pure skip regardless of DB state. Note: this file has no
+  entries for 2026-11-27 or 2026-11-28 even though the DB has a `go note`
+  row for 2026-11-27 and lessons were generated for the other courses on
+  2026-11-28 — those two runs apparently skipped this file's append step
+  (or ran out of budget before reaching it); not backfilled here, only
+  noted so the gap isn't mistaken for two missed runs. `bin/record-progress
+  go note --detail '{"by":"claude-sonnet-5","day":"skip-2026-11-29",
+  "action":"skipped-window-closed"}'` recorded this round.

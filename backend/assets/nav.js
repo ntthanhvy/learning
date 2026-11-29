@@ -300,6 +300,8 @@
       file: "lessons/0145-efcore-named-query-filters.html" },
     { n: 146, date: "2026-11-28", title: "Two Includes, one JOIN, way too many rows",
       file: "lessons/0146-ef-core-split-queries-cartesian-explosion.html" },
+    { n: 147, date: "2026-11-29", title: "The loading strategy that waits for a decision",
+      file: "lessons/0147-ef-core-explicit-loading-entry-collection-load.html" },
   ];
 
   const REFS = [

@@ -252,6 +252,8 @@
       file: "lessons/0121-tracemalloc.html" },
     { n: 122, date: "2026-11-28", title: "binascii: bytes as hex text, and a fast checksum",
       file: "lessons/0122-binascii.html" },
+    { n: 123, date: "2026-11-29", title: "Review day 24: retrieval across Days 120-122",
+      file: "lessons/0123-review-retrieval-day-24.html" },
   ];
 
   const REFS = [

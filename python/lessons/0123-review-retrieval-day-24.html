@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 123 · Review day 24: retrieval across Days 120-122</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">Python Intensive · Lesson 123 · ~20 min · 29 Nov 2026</p>
+<h1>Review day 24: retrieval across Days 120-122</h1>
+<p class="byline">Day 119 (review day 23) covered Days 116, 117, and 118. Since then, three fresh days ran in a row — Day 120 (<code>mimetypes</code>), Day 121 (<code>tracemalloc</code>), Day 122 (<code>binascii</code>) — and Day 122's own closing notes named this exact span as the next review day. This is that review — a twenty-fourth retrieval day, covering exactly Days 120, 121, and 122.</p>
+
+<div class="callout"><strong>Why today, specifically, and why not a fourth fresh day:</strong> a fresh-gap grep ran first anyway, matching every prior review day's own discipline — it searched all 122 lessons, every practice file, <code>reference/glossary.html</code>, and <code>RESOURCES.md</code> case-insensitively (call-shaped, not bare-word, to skip false positives the way Days 120-122 did) for stdlib corners named but not yet taught. <code>calendar</code> and <code>socket</code> remain the two standing ruled-out candidates (thin content and scope-depth, respectively). <code>textwrap</code> checked out as already taught (Day 55, confirmed again this round). <code>stat</code>, <code>platform</code>, <code>selectors</code>, <code>sched</code>, and <code>signal</code> all came back genuinely zero-hit again this round — every apparent match in the full-text grep turned out to be an unrelated word (a quiz-comment mention of "signal," prose about a review's own "signal," <code>unittest.mock</code>'s patch target language) rather than real module usage. No stronger untouched fresh gap turned up, and the course's own settled cadence (three fresh days, then a review day: Days 116-118 → review 119, Days 120-122 → review here) says today pays down retrieval instead of forcing a fourth fresh day. No newer signal appeared in <code>learning-records/</code> or a reachable DB beyond the Day 1 baseline, so this round follows the course's own settled cadence rather than a specific weak-spot pick — same situation every prior review day was already in.</div>
+
+<h2>1 &middot; Three questions, in the original teaching order</h2>
+<p>Answer each out loud or on paper <em>before</em> reading the fold-out answer. If one is shaky, note it and go fix it in the practice file below rather than only rereading the old lesson.</p>
+
+<p><strong>Day 120 &mdash; <code>mimetypes</code>.</strong> What exactly does <code>mimetypes.guess_type("invoice.pdf")</code> look at to produce its answer, and what does that mean for a <code>.txt</code> file that gets renamed to end in <code>.pdf</code>?</p>
+<div class="callout">Fold-out answer: <code>guess_type()</code> looks only at the filename's trailing extension against a built-in lookup table — re-confirmed live this round, <code>guess_type("report.csv")</code> is <code>('text/csv', None)</code>, <code>guess_type("noextension")</code> is <code>(None, None)</code> with no exception, and the real file's bytes are never opened or inspected either way. So a <code>.txt</code> file renamed to <code>"invoice.pdf"</code> still reports <code>('application/pdf', None)</code> — confirmed live again this round — correctly describing what the name <em>claims</em>, not what the content actually is. That is exactly why this module is never a security check on an upload by itself.</div>
+
+<p><strong>Day 121 &mdash; <code>tracemalloc</code>.</strong> After <code>tracemalloc.start()</code>, what does <code>after.compare_to(before, "lineno")[0]</code> point at, and does calling <code>tracemalloc.get_traced_memory()</code> after <code>tracemalloc.stop()</code> raise, the same way <code>take_snapshot()</code> does before <code>start()</code>?</p>
+<div class="callout">Fold-out answer: the top entry of <code>compare_to(..., "lineno")</code> points at the specific source line responsible for the biggest memory growth between the two snapshots, not a vague whole-program total — re-confirmed live this round on a fresh <code>[i * i for i in range(50000)]</code> comprehension, the top entry named that exact line, and a second run against Day 1's <code>def add_item(item, basket=[]):</code> trap pointed straight at the <code>.append()</code> line after 10,000 calls, matching <code>len(add_item.__defaults__[0]) == 10000</code> read off the function object. The second half needed re-verifying, not just restating: Day 121's own prose claimed <code>get_traced_memory()</code> after <code>stop()</code> "raises the same <code>RuntimeError</code> shape" as <code>take_snapshot()</code> before <code>start()</code> — re-run live this round, that turned out to be <strong>wrong</strong> on the interpreter this course runs on. <code>take_snapshot()</code> after <code>stop()</code> does raise <code>RuntimeError</code>, confirmed again; but <code>get_traced_memory()</code> after <code>stop()</code> raises nothing at all — it quietly returns <code>(0, 0)</code>, confirmed live twice in a row. Correction logged below and in this round's notes, not silently carried forward.</div>
+
+<p><strong>Day 122 &mdash; <code>binascii</code>.</strong> What is the documented relationship between <code>binascii.Error</code> and <code>ValueError</code>, and how does <code>crc32()</code> support being run one chunk at a time instead of over the whole data at once?</p>
+<div class="callout">Fold-out answer: <code>binascii.Error</code> is a real subclass of <code>ValueError</code> — re-confirmed live this round via <code>issubclass(binascii.Error, ValueError)</code>, which is <code>True</code> — so a plain <code>except ValueError</code> catches it too, it's not a bare string check written by hand. <code>binascii.unhexlify(b"abc")</code> (an odd number of hex digits) and <code>binascii.unhexlify(b"zz")</code> (non-hex digits) both re-confirmed raising it live. <code>crc32(data, value)</code> takes the running checksum back in as its own second argument on each call — re-confirmed live this round, threading the result through three chunks (<code>b"Hello, "</code>, <code>b"Python"</code>, <code>b"!"</code>) produced the exact same integer as one <code>crc32()</code> call over the whole concatenated bytes, the same chunked shape as Day 59's <code>hashlib</code> <code>.update()</code>, while still answering a different question (accidental corruption, never a resistant-to-attack guarantee).</div>
+
+<div class="callout"><strong>Where pandas/NumPy go from here:</strong> nothing pandas- or NumPy-specific today &mdash; this review only revisits Days 120-122's filename-to-MIME-type guessing, allocation tracing, and hex/checksum byte handling, none of which has a <code>DataFrame</code> or <code>ndarray</code> equivalent. Each original lesson's own boundary callout (dispatch-by-extension staying a one-line decision before a pandas reader function is ever called; a DataFrame's columns living in one contiguous typed buffer that <code>tracemalloc</code> reports as a single block, not per-row; hex dumps and checksums being a plain-bytes, protocol-level concern, not a data-table one) is recalled by name only, not re-demonstrated.</div>
+
+<h2>2 &middot; Why these three, and the one correction that came out of re-checking</h2>
+<p>Same interleaving logic as every prior review day: a tool for guessing what kind of file a name claims to be without ever opening it, a tool for pointing at the exact source line responsible for memory growth instead of guessing from a rising number, and a tool for moving bytes to hex text and back while also carrying a fast, deliberately non-cryptographic checksum. Three different mental models pulled from three lessons, not one idea restated three ways. They also share a quieter throughline worth naming: all three are "the answer is narrower than it looks" lessons — Day 120 showed a MIME-type guess is only ever a claim about the name, Day 121 showed a memory snapshot diff narrows "something is growing" down to one exact line, and Day 122 showed a checksum narrows "did this survive a transfer" without ever promising "can this be trusted." Day 121 also pulled a straight line back to Day 1 (the mutable-default-argument trap, now measured instead of just described) and Day 122 pulled one back to Day 59 (<code>hashlib</code>'s chunked <code>.update()</code> shape, reused for a non-cryptographic checksum) and Day 82 (<code>base64</code>, confirmed again this round to be built directly on <code>binascii.b2a_base64()</code>/<code>a2b_base64()</code> underneath).</p>
+<p>This round's retrieval step changed one thing rather than only confirming three: re-running Day 121's own claims live caught a stale fact, not just rehearsed one. <code>tracemalloc.get_traced_memory()</code> after <code>tracemalloc.stop()</code> does not raise on the interpreter this course runs on — it returns <code>(0, 0)</code> — even though <code>take_snapshot()</code> after <code>stop()</code> does still raise <code>RuntimeError</code>, confirmed side by side in the same scratch session. That distinction (some tracemalloc functions check the tracing flag before doing anything, others just read whatever counters are currently sitting at zero) is worth remembering on its own, and is the one correction this review carries forward — Day 121's lesson text is left as written rather than silently edited, with the correction recorded here and in this round's notes instead.</p>
+<p>No new jargon is introduced today on purpose &mdash; every term revisited already has a glossary entry under its original day. The standing fresh-gap candidates remain on record from Day 122's own notes &mdash; <code>calendar</code> and <code>socket</code> (thin content and scope-depth) &mdash; and <code>stat</code>, <code>platform</code>, <code>selectors</code>, <code>sched</code>, and <code>signal</code> remain genuine zero-hit candidates after this round's re-check, none yet strong enough on its own to jump the queue. Worth a full gap-scan from scratch next round rather than assuming this is exhaustive.</p>
+
+<h2>Try it &mdash; self-checking practice (~20 min)</h2>
+<p>Open <code>practice/123_review_retrieval_day_24.py</code>, follow the TODOs, and re-run until every check prints &check;:</p>
+<pre><code>cd ~/learning/python &amp;&amp; uv run python3 practice/123_review_retrieval_day_24.py</code></pre>
+<p>Standard library only &mdash; no <code>--with</code> flag needed. No new syntax: every mechanism below was taught in Days 120, 121, and 122. Exercises: separating a batch of filenames into recognized-vs-unrecognized MIME types and reading off a compression encoding, taking a before/after snapshot pair around a function call and confirming the top <code>compare_to()</code> entry lands on the expected source line, and round-tripping bytes through <code>hexlify()</code>/<code>unhexlify()</code> while also computing a chunked <code>crc32()</code> checksum that matches the whole-data result.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory &mdash; no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="guess_type() only ever reads the filename text, specifically its trailing extension -- it never opens the file or inspects real bytes. Re-confirmed live this round, a renamed .txt file saved as invoice.pdf still returns ('application/pdf', None), correctly reporting the name's claim, not the true content, which is why this is not a security check on its own.">
+    <p class="stem">A <code>.txt</code> file gets renamed to <code>"invoice.pdf"</code>. What does <code>mimetypes.guess_type()</code> report for it?</p>
+    <button class="opt" data-ok>application/pdf, since only the trailing filename extension is ever checked here</button>
+    <button class="opt">text/plain, since the real file content gets inspected here first too</button>
+    <button class="opt">a raised exception, since every single renamed file fails this check</button>
+  </div>
+  <div class="q" data-why="Re-checked live this round specifically because Day 121's own written claim turned out to be wrong: take_snapshot() after stop() does still raise RuntimeError, confirmed again, but get_traced_memory() after stop() raises nothing at all -- it quietly returns (0, 0), confirmed twice in a row in the same session.">
+    <p class="stem">Re-checked live this round: after <code>tracemalloc.stop()</code>, what does calling <code>tracemalloc.get_traced_memory()</code> actually do?</p>
+    <button class="opt" data-ok>nothing raises at all; it quietly returns a plain zero pair</button>
+    <button class="opt">it raises the exact same kind of RuntimeError that take_snapshot() raises</button>
+    <button class="opt">it silently restarts tracing first, then returns fresh new real counts</button>
+  </div>
+  <div class="q" data-why="binascii.crc32(data, value) takes the running checksum back in as its own second argument on each call -- re-confirmed live, threading the result through three separate chunks produced the exact same integer as one crc32() call over the whole concatenated bytes, the same chunked shape as Day 59's hashlib .update().">
+    <p class="stem">How does <code>binascii.crc32()</code> support checksumming data one chunk at a time?</p>
+    <button class="opt" data-ok>pass the running checksum value back as its own second argument</button>
+    <button class="opt">call an .update() method directly on the integer value it returns</button>
+    <button class="opt">it cannot be chunked at all; the whole value passes once</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> no single new source today &mdash; revisit each lesson's own citation (<a href="https://docs.python.org/3/library/mimetypes.html"><code>mimetypes</code></a> for Day 120, <a href="https://docs.python.org/3/library/tracemalloc.html"><code>tracemalloc</code></a> for Day 121, and <a href="https://docs.python.org/3/library/binascii.html"><code>binascii</code></a> for Day 122), all already listed in <code>RESOURCES.md</code>.</p>
+
+<p class="next">No new terms today &mdash; this is a review day, and every term revisited already has a glossary entry under its original day (<a href="../reference/glossary.html#day120">120</a>, <a href="../reference/glossary.html#day121">121</a>, <a href="../reference/glossary.html#day122">122</a>).<br>
+Standing fresh-gap candidates remain on record &mdash; <code>calendar</code> and <code>socket</code>, plus <code>stat</code>, <code>platform</code>, <code>selectors</code>, <code>sched</code>, and <code>signal</code> &mdash; worth a full scan from scratch next round rather than assuming this list is exhaustive.<br><br>
+&#128172; Anything unclear across any of today's three, including the <code>get_traced_memory()</code> correction above? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

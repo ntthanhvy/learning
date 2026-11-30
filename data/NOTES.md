@@ -13789,3 +13789,31 @@
   `data/practice/143_str_cat.py`, and this file). The scratch directory
   `.scratch-data-143/` was deleted after verification, at the repo root
   but never tracked by git.
+- 2026-11-30 generation (Lesson 144, headless 06:00 run): idempotency check
+  passed (no `0144-*` file/nav entry existed). Fresh scan confirmed
+  `.rename_axis()` — flagged but left unbuilt by Lesson 143's own note —
+  as the sole remaining zero-hit gap across Lessons 1-143; built it.
+  Verified directly in a scratch sandbox (pandas 3.1.1, numpy 2.5.5):
+  `.rename_axis()` sets only the axis `name` metadata (`index.name`/
+  `columns.name`), never touching actual labels — the opposite of
+  `.rename()`. Headline trap: passing a function calls it on the current
+  *name*, not the labels, so an unnamed axis (`name=None`) raises
+  `TypeError` (e.g. `str.upper(None)`) rather than doing nothing;
+  `inplace=True` still works but is deprecated under PDEP-8 in pandas 3.1.
+  Tied it to `reset_index()` (Lesson 31): a named axis becomes the real
+  column name instead of the generic `"index"` fallback. Added one
+  glossary row after Lesson 143's own entry (confirmed 226/675/3/24
+  table/td/th/dfn balance, +1/+3/0/+1 from the 225/672/3/23 baseline; dfn
+  verbatim-matched via script). Quiz landed on 12/12/12, 13/13/13, 12/12/12
+  after a couple of trim/pad rounds against a scripted word-count check.
+  `node --check` passed on nav.js/gloss.js/quiz.js. Shipped
+  `practice/144_rename_axis.py` printed 2 ✗ unsolved; a solved copy built
+  in `.scratch-data-144/` (deleted after, untracked) printed 2 ✓ and "All
+  green"; re-ran the real shipped file afterward and reproduced the
+  identical all-✗ baseline. `bin/record-progress data lesson_generated
+  --day 144 --lesson 0144-rename-axis.html --detail '{"by":"claude-sonnet-5"}'`
+  recorded successfully (needed the relative `bin/record-progress` form,
+  not `./bin/record-progress`, in this sandbox). No new
+  `learning-records/` entry — still no completion/quiz signal beyond the
+  Lesson 1 baseline. Next round's fresh scan starts clean; no candidate
+  pre-committed.

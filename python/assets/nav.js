@@ -254,6 +254,8 @@
       file: "lessons/0122-binascii.html" },
     { n: 123, date: "2026-11-29", title: "Review day 24: retrieval across Days 120-122",
       file: "lessons/0123-review-retrieval-day-24.html" },
+    { n: 124, date: "2026-11-30", title: "Path.stat(): file metadata without opening the file",
+      file: "lessons/0124-stat-file-metadata.html" },
   ];
 
   const REFS = [

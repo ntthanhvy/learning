@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 148 · The flag that remembers whether you already loaded it</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+<p class="kicker">Backend Foundations · Lesson 148 · ~20 min</p>
+<h1>The flag that remembers whether you already loaded it</h1>
+<p class="byline">Three lessons, three loading strategies: Lesson 106's eager <code>Include()</code>, its lazy on-access query, and Lesson 147's explicit <code>Entry().Collection().LoadAsync()</code>. All three quietly update the same piece of bookkeeping on the entity: a flag saying whether that one navigation is already loaded. Lesson 147 named it and deferred it — today's lesson is <dfn data-en="a settable bool property on EF Core's NavigationEntry (the base type behind CollectionEntry and ReferenceEntry) reporting whether a navigation property is known to be loaded -- set true by Include()/ThenInclude(), by Load()/LoadAsync(), or by hand; once true, a further Load()/LoadAsync() call on that entry is a no-op" data-vn="IsLoaded -- property bool có thể set được, trên NavigationEntry của EF Core (base type của CollectionEntry và ReferenceEntry), báo navigation property đó có được coi là đã load chưa -- set true bởi Include()/ThenInclude(), bởi Load()/LoadAsync(), hoặc tự set tay; một khi đã true, gọi thêm Load()/LoadAsync() trên entry đó sẽ là no-op">IsLoaded</dfn>, the property that tells that story.</p>
+
+<h2>1 · Where it lives, and what sets it</h2>
+<p><code>IsLoaded</code> sits on <code>NavigationEntry</code>, the base type behind the <code>CollectionEntry</code> and <code>ReferenceEntry</code> objects Lesson 147's <code>Entry(blog).Collection(...)</code> and <code>Entry(blog).Reference(...)</code> calls return. It isn't something you set up front — EF Core flips it to <code>true</code> for you, from more than one place:</p>
+<pre><code><span class="kw">var</span> blog = <span class="kw">await</span> context.Blogs
+    .Include(b =&gt; b.Posts)              <span class="kw">// sets IsLoaded on Posts to true</span>
+    .SingleAsync(b =&gt; b.BlogId == 1);
+
+<span class="kw">var</span> postsEntry = context.Entry(blog).Collection(b =&gt; b.Posts);
+Console.WriteLine(postsEntry.IsLoaded);   <span class="kw">// true -- Include() already set it</span>
+
+<span class="kw">await</span> postsEntry.LoadAsync();              <span class="kw">// no-op: IsLoaded is already true</span></code></pre>
+<p><code>Include()</code>/<code>ThenInclude()</code> set it. <code>Load()</code>/<code>LoadAsync()</code> set it. And because the property has a public setter, code can set it directly too — <code>postsEntry.IsLoaded = true</code> is legal, for the rare case where a navigation was populated some other way and nothing needs to fetch it again. Whichever path sets it, the effect is the same: the next <code>Load()</code>/<code>LoadAsync()</code> call on that entry turns into a no-op instead of a second round trip.</p>
+
+<h2>2 · The check this enables: load, but only once</h2>
+<p>Lesson 147's explicit-loading example guarded a <code>.LoadAsync()</code> call behind a feature-flag <code>if</code>. <code>IsLoaded</code> answers a narrower, more mechanical question inside that same shape: not "do I need this navigation," but "did I, or did something earlier in this request, already fetch it":</p>
+<pre><code><span class="kw">var</span> postsEntry = context.Entry(blog).Collection(b =&gt; b.Posts);
+<span class="kw">if</span> (!postsEntry.IsLoaded) {
+    <span class="kw">await</span> postsEntry.LoadAsync();
+}</code></pre>
+<p>Skipping this <code>if</code> costs nothing functionally — <code>LoadAsync()</code> is already a no-op once <code>IsLoaded</code> is true, per the docs' own wording. The <code>if</code> matters when a method is called from several places against an entity that might arrive already-eager-loaded (via a caller's <code>Include()</code>) or already-explicit-loaded (via an earlier call in the same request): checking first documents the intent in the code, and on a hot path it skips even asking the <code>NavigationEntry</code> to make that no-op decision itself.</p>
+
+<h2>3 · Where it lies to you, and why that's fine</h2>
+<p><code>IsLoaded</code> is not a perfect oracle. The documented behavior is blunt about it: it is <strong>possible for <code>IsLoaded</code> to be <code>false</code> even when every related entity is, in fact, already loaded</strong> — some loading paths don't give EF Core enough information to be sure every row in a collection arrived. A collection built up by hand-adding entities one at a time, for instance, leaves EF Core unable to certify "that's definitely all of them," so it won't claim <code>IsLoaded</code> is true on your behalf.</p>
+<div class="callout"><strong>Frontend-habit trap:</strong> this reads like a bug the first time you hit it — "the data is right there, why does it say not loaded?" It isn't a bug. <code>IsLoaded</code> is allowed to under-report (false when actually loaded) but never over-report (true when actually not). That asymmetry is what keeps the no-op guarantee safe: trusting a <code>true</code> and skipping a reload is always correct; seeing <code>false</code> only means "call <code>Load()</code> to be sure," and that call is itself safe to make even on data that turns out to already be there — same shape as a React component re-fetching on mount even though its cache might already hold the answer, trading one possibly-redundant network call for certainty instead of a stale-read bug.</div>
+
+<h2>4 · What it is not</h2>
+<p><code>IsLoaded</code> describes one navigation property's state on one tracked entity in memory — it says nothing about the database, and nothing about any other entity. It isn't a cache invalidation signal: if another process updates the related rows after this entity loaded them, <code>IsLoaded</code> stays <code>true</code> and a skipped reload would silently serve stale data — the same staleness trade-off Lesson 9's caching lesson named for any cache, just scoped down to a single in-memory object instead of a shared cache layer. And it isn't a substitute for <code>AsNoTracking()</code> awareness: an entity loaded without tracking has no <code>NavigationEntry</code> to carry this flag at all, which is the same "nothing to wrap" gap Lesson 147 named for <code>Entry()</code> itself.</p>
+
+<table class="cmp">
+<thead><tr><th></th><th><code>IsLoaded == true</code></th><th><code>IsLoaded == false</code></th></tr></thead>
+<tbody>
+<tr><th>Means</th><td>EF Core is certain this navigation is fully loaded</td><td>not certain -- may or may not actually be loaded</td></tr>
+<tr><th>Calling <code>Load()</code>/<code>LoadAsync()</code> next</th><td>no-op, zero extra round trips</td><td>runs a query -- safe, possibly redundant</td></tr>
+<tr><th>Safe to skip the reload?</th><td>yes</td><td>no -- treat as "go fetch to be sure"</td></tr>
+</tbody>
+</table>
+
+<div class="interview">
+<p><strong>Q: "What would you check before calling Load() a second time on the same navigation?"</strong> A strong answer, out loud: <em>"NavigationEntry.IsLoaded on that CollectionEntry or ReferenceEntry. Include(), ThenInclude(), and Load()/LoadAsync() all set it to true, and once it's true a further Load() call is already documented as a no-op, so functionally I don't have to guard it myself. I'd still check it explicitly in a method that might be called against an entity that arrived already-loaded from a caller's Include() — it documents the intent and skips even asking NavigationEntry to make that no-op decision. The one thing I wouldn't do is treat a false as proof the data is missing — EF Core is honest that IsLoaded can under-report when it isn't sure every row arrived, so false just means 'call Load() to find out,' never 'definitely not loaded.'"</em> The signal: knowing which calls set it, that checking it is an optimization rather than a correctness requirement, and naming the false-can-lie asymmetry specifically.</p>
+</div>
+
+<h2>Scope line</h2>
+<p>This lesson covers <code>NavigationEntry.IsLoaded</code>'s type and location (a settable bool on the base type behind <code>CollectionEntry</code>/<code>ReferenceEntry</code>), which calls set it (<code>Include()</code>, <code>ThenInclude()</code>, <code>Load()</code>, <code>LoadAsync()</code>, or a direct assignment), the no-op guarantee once it is true, and the documented false-can-under-report/never-over-report asymmetry. It does not cover EF Core's separate automatic-navigation-fixup behavior (when a separately queried entity matches one already tracked, named in Lesson 147's primary source, still not demonstrated here), nor any lower-level change-tracking snapshot mechanics beyond what Lesson 139's <code>EntityState</code> material already named.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory, with no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="Include(), ThenInclude(), Load(), and LoadAsync() all set IsLoaded to true as a documented side effect -- a direct assignment (postsEntry.IsLoaded = true) also works since the property has a public setter, but no call is required to fetch anything new once it reads true.">
+    <p class="stem">Which calls set <code>NavigationEntry.IsLoaded</code> to <code>true</code>?</p>
+    <button class="opt" data-ok>Include(), ThenInclude(), Load(), LoadAsync() -- all of these</button>
+    <button class="opt">only a brand-new, freshly constructed DbContext itself now</button>
+    <button class="opt">only SaveChangesAsync(), run right after every single write</button>
+    <button class="opt">only a raw SQL query run via FromSqlRaw</button>
+  </div>
+  <div class="q" data-why="Once IsLoaded is true, the documentation states plainly that a subsequent Load() or LoadAsync() call on that same entry becomes a no-op -- no new query is issued, so calling it again costs nothing extra.">
+    <p class="stem">What happens when <code>LoadAsync()</code> is called again after <code>IsLoaded</code> is already <code>true</code>?</p>
+    <button class="opt" data-ok>nothing -- a documented no-op, no query fires</button>
+    <button class="opt">EF Core always throws a required InvalidOperationException instead</button>
+    <button class="opt">the whole navigation collection gets permanently cleared out</button>
+    <button class="opt">a second, fully independent DbContext instance gets created</button>
+  </div>
+  <div class="q" data-why="The documentation is explicit that IsLoaded can be false even though every related entity is actually already loaded, because some loading paths don't give EF Core enough certainty to claim it -- but it is never the other way around: IsLoaded is never true unless EF Core is sure. That asymmetry is what makes trusting a true reading safe while a false reading only means 'call Load() to be sure.'">
+    <p class="stem">Why can <code>IsLoaded</code> be <code>false</code> even when the data is already loaded?</p>
+    <button class="opt" data-ok>some loading paths leave EF Core without full certainty</button>
+    <button class="opt">IsLoaded always resets itself back to false each minute</button>
+    <button class="opt">false only happens right after a totally failed save</button>
+    <button class="opt">loaded collections above ten items always report false too</button>
+  </div>
+  <div class="q" data-why="IsLoaded tracks one navigation's in-memory load state on one tracked entity -- it carries no awareness of whether the underlying database rows changed afterward. A navigation loaded once and never reloaded keeps reporting true even if another process updates or deletes the related rows later, same staleness trade-off any cache carries, just scoped to a single object instead of a shared cache layer.">
+    <p class="stem">Why isn't <code>IsLoaded</code> a safe signal that cached data is still fresh?</p>
+    <button class="opt" data-ok>it only tracks in-memory load state, not database changes</button>
+    <button class="opt">IsLoaded gets rewritten by the database server each second</button>
+    <button class="opt">it is actually a string property, never a boolean</button>
+    <button class="opt">every DbContext instance out there always shares one flag</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> <a href="https://learn.microsoft.com/en-us/dotnet/api/microsoft.entityframeworkcore.changetracking.navigationentry.isloaded">Microsoft Learn: NavigationEntry.IsLoaded Property — EF Core API reference</a> — confirmed live via <code>WebFetch</code> before writing. Source for the property's settable-bool signature, which calls set it (<code>Include()</code>/<code>ThenInclude()</code>/<code>Load()</code>/<code>LoadAsync()</code>), the no-op-on-subsequent-call guarantee, and the documented false-can-under-report/never-over-report remarks (section 3 is a direct restatement of that remarks text). Lesson 147's own Explicit Loading source still covers <code>Entry()</code>/<code>Collection()</code>/<code>Reference()</code>/<code>Load()</code> themselves in full and is not re-derived here — confirmed this round by re-fetching that same page specifically to check, which turned up no mention of <code>IsLoaded</code> at all in its ~223-word body, consistent with Lesson 147's own note that a dedicated API-reference fetch would be needed.</p>
+
+<p class="next">All new terms are in the <a href="../reference/glossary.html">glossary</a> — click any dotted term for a popup (English first, tiếng Việt second). Closes out the loading-strategy arc Lessons 106, 146, and 147 built: lazy, eager, split-query, explicit, and now the flag all four of them share. <strong>Anything unclear? Ask your teacher</strong> — the agent that made this lesson. Ask in Vietnamese anytime; "tại sao" questions especially. Nếu chỗ nào chưa rõ, cứ hỏi lại bằng tiếng Việt cũng được.<br><br>
+<em>Next lesson:</em> open. Still no <code>lesson_completed</code>/quiz-outcome record exists for any lesson after 148 rounds — the honest next step remains a completion signal or a user-named track. With this pick, every standing EF Core loading-strategy candidate named across Lessons 106/146/147 is now shipped. HATEOAS (Lesson 97), checked twice already (Lessons 141, 142) and rejected both times on a thin-C#-angle basis, remains worth retiring as a standing candidate unless picked deliberately as a cold-start C# feature rather than a direct port. Go's <code>select</code>-statement arbitration rules, Lesson 49's dead-letter queues, and Lesson 35's upsert/<code>ON CONFLICT</code> remain deferred, unchanged by this round since no fresh grep sweep was run on them.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

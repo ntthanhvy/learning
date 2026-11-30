@@ -2120,3 +2120,19 @@ by the user there; they apply here identically.
   it; backend, data, python, and dataeng lessons were generated this
   round via delegated agents — see their own NOTES.md entries for
   detail.)
+- 2026-11-30 (headless 06:00 run): same as every prior post-week day —
+  verified `daily.html`, `assets/srs.js`, and `assets/quiz-bank.js` are
+  all present and untouched (8 textual `id: "k` matches in
+  `quiz-bank.js` — the 7 real kata entries `k1`-`k7` plus the
+  commented-out example line; `day:` tags still run exactly 1-7, 49
+  total; `assets/nav.js` still has exactly 7 `file: "lessons` entries,
+  days 1-7 only). Still the correct "daily quiz+kata" for this post-week
+  phase per PLAN.md, so nothing new was generated. DB reads succeeded via
+  the `node`/`spawnSync('psql', [process.env.LEARNING_DB_URL, ...])`
+  workaround; latest rows showed no lesson_completed/quiz/kata/
+  scope-change signal for rust. `bin/record-progress rust note --detail
+  '{"by":"claude-sonnet-5","day":"post-week-2026-11-30",
+  "action":"verified-unchanged"}'` recorded this round. (Go skipped again
+  per its own window close, now one hundred thirty-three days past it;
+  backend, data, python, and dataeng lessons were generated this round
+  via delegated agents — see their own NOTES.md entries for detail.)

@@ -1054,3 +1054,13 @@
   noted so the gap isn't mistaken for two missed runs. `bin/record-progress
   go note --detail '{"by":"claude-sonnet-5","day":"skip-2026-11-29",
   "action":"skipped-window-closed"}'` recorded this round.
+- 2026-11-30 (headless 06:00 run): skipped again per the same rule — the
+  course window closed 2026-07-20, now one hundred thirty-three days past
+  it. All 14 lessons (`0001`-`0014`) re-confirmed present on disk and
+  registered in `assets/nav.js`, unchanged. DB reads succeeded via the
+  `node`/`spawnSync('psql', [process.env.LEARNING_DB_URL, ...])`
+  workaround; latest rows showed no go-course activity past day 14 and no
+  lesson_completed/quiz/kata/scope-change signal for any course, moot for
+  this course regardless. `bin/record-progress go note --detail
+  '{"by":"claude-sonnet-5","day":"skip-2026-11-30",
+  "action":"skipped-window-closed"}'` recorded this round.

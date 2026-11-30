@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 144 · .rename_axis(): naming the axis itself, and the None-name function trap</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">Data Wrangling · Lesson 144 · ~20 min · 30 Nov 2026</p>
+<h1>.rename_axis(): naming the axis itself, and the None-name function trap</h1>
+<p class="byline">Lesson 143's own closing note already named <code>.rename_axis()</code> as the nearest open candidate from its fresh scan. Re-ran this round's own fresh scan from scratch rather than trusting that note: grepped every lesson body case-insensitively for <code>rename_axis</code> (zero hits anywhere in Lessons 1-143) and for a further batch of still-plausible candidates (<code>.clip(</code>, <code>.between(</code>, <code>.query(</code>, <code>.eval(</code>, <code>.where(</code>/<code>.mask(</code>, <code>.combine_first(</code>, <code>.droplevel(</code>/<code>.swaplevel(</code>, <code>.nunique(</code>, <code>.idxmax(</code>/<code>.idxmin(</code>, <code>MultiIndex</code>, <code>.pipe(</code>, <code>.squeeze(</code>, <code>.transpose(</code>/<code>.T</code>, <code>.pop(</code>, <code>.truncate(</code>, <code>.add_prefix(</code>/<code>.add_suffix(</code>, <code>.equals(</code>, <code>.duplicated(</code>) — every one of those already covered by an existing lesson. <code>.rename_axis()</code> remained the sole confirmed zero-hit gap, so this round builds it.</p>
+
+<h2>1 · .rename_axis() renames the axis label itself, not any value on it</h2>
+<p>Confirmed directly (pandas 3.1.1, numpy 2.5.5), every <code>DataFrame</code> has an <code>index</code> and <code>columns</code> axis, and each axis can carry its own optional <strong>name</strong> — separate from the actual row/column labels sitting on it:</p>
+<pre><code>df = pd.DataFrame({<span class="str">"a"</span>: [<span class="kw">1</span>, <span class="kw">2</span>], <span class="str">"b"</span>: [<span class="kw">3</span>, <span class="kw">4</span>]}, index=[<span class="str">"r1"</span>, <span class="str">"r2"</span>])
+df.index.name      <span class="cm"># None  -- confirmed, no axis name set yet</span>
+
+df2 = df.rename_axis(<span class="str">"row_id"</span>)
+df2.index.name      <span class="cm"># 'row_id'  -- confirmed, the axis itself now has a name</span>
+list(df2.index)     <span class="cm"># ['r1', 'r2']  -- confirmed UNCHANGED, the actual labels never moved</span></code></pre>
+<p><dfn data-en="a DataFrame/Series method that sets or clears the NAME metadata attached to an axis (index.name or columns.name) -- distinct from the row/column labels sitting on that axis, and distinct from Series.rename()/DataFrame.rename(), which change the labels (VALUES) themselves rather than the axis's own name" data-vn="method của DataFrame/Series để đặt hoặc xoá tên (NAME) gắn trên 1 axis (index.name hoặc columns.name) -- khác với các nhãn (label) nằm trên axis đó, và khác với Series.rename()/DataFrame.rename() (đổi chính các nhãn/giá trị, không phải tên của axis)">.rename_axis()</dfn> is confirmed directly to touch only that axis-level name metadata — the exact opposite job of <code>.rename()</code>, which this course has already used informally (Lessons 21, 55) to relabel individual index/column <em>values</em>:</p>
+<pre><code>df.rename(index={<span class="str">"r1"</span>: <span class="str">"ROW1"</span>}).index.tolist()   <span class="cm"># ['ROW1', 'r2']  -- a VALUE changed</span>
+df.rename_axis(<span class="str">"row_id"</span>).index.tolist()           <span class="cm"># ['r1', 'r2']    -- values untouched, only the axis NAME set</span></code></pre>
+<p>Like the SQL mental model: an axis name is closer to a column alias on the index itself than to any cell's data — it never participates in a filter or a join, but it does show up once you pull the index back out as real data (Section 3).</p>
+
+<h2>2 · index= and columns= target each axis independently; so does axis=</h2>
+<p>Confirmed directly, <code>index=</code> and <code>columns=</code> keyword arguments each rename only their own axis, leaving the other alone:</p>
+<pre><code>df.rename_axis(columns=<span class="str">"col_id"</span>).columns.name   <span class="cm"># 'col_id'</span>
+df.rename_axis(columns=<span class="str">"col_id"</span>).index.name     <span class="cm"># None  -- untouched</span>
+
+df.rename_axis(index=<span class="str">"row_id"</span>, columns=<span class="str">"col_id"</span>)   <span class="cm"># both set in one call</span></code></pre>
+<p>Confirmed directly, a single positional argument defaults to the index axis, same as <code>.rename()</code>'s own positional default — but <code>axis=1</code> (or <code>axis="columns"</code>) redirects that same positional argument to the columns axis instead:</p>
+<pre><code>df.rename_axis(<span class="str">"cols_named"</span>, axis=<span class="kw">1</span>).columns.name   <span class="cm"># 'cols_named'</span></code></pre>
+<p>Confirmed directly, this is not in-place by default — a new object comes back, the original untouched, the same convention this course has confirmed for nearly every other pandas method. Confirmed directly, an explicit <code>inplace=True</code> still works today, but pandas 3.1 raises a <code>Pandas4Warning</code> that it is deprecated under PDEP-8 and will be removed in a future version — a fresh, dated detail worth naming out loud in an interview rather than reaching for <code>inplace=</code> by habit.</p>
+
+<h2>3 · The real trap: a function maps the NAME, and a None name breaks it</h2>
+<p>Unlike Lesson 143's <code>.str.cat()</code> trap (opposite missing-data defaults between two forms), <code>.rename_axis()</code>'s sharpest trap only shows up once a <strong>function</strong> is passed instead of a plain string, confirmed directly, twice:</p>
+<pre><code>df_named = df.rename_axis(<span class="str">"row_id"</span>)
+df_named.rename_axis(index=str.upper).index.name
+<span class="cm"># 'ROW_ID'  -- confirmed: the function ran on the NAME ("row_id"), not on "r1"/"r2"</span></code></pre>
+<div class="callout"><strong>Confirmed directly, why this is the sharp part:</strong> a function passed to <code>.rename_axis()</code> is called on the <em>current axis name</em>, the same string/<code>None</code> that <code>.index.name</code> already holds — it never sees the row or column labels themselves. That means calling it on an axis that has never been named yet, confirmed directly, raises a confusing error instead of quietly doing nothing:</p>
+<pre><code>df.index.name   <span class="cm"># None -- never named</span>
+df.rename_axis(index=str.upper)
+<span class="cm">-- TypeError: descriptor 'upper' for 'str' objects doesn't apply to a 'NoneType' object</span></code></pre>
+<p>Confirmed directly, the error is <code>str.upper</code> itself failing on <code>None</code> — pandas does not guard the call, it hands the current name straight to the function exactly as-is. The practical fix, confirmed directly: either set a plain string name first with a non-function call, or write a small function that checks for <code>None</code> before transforming (<code>lambda n: n.upper() if n else n</code>).</div>
+<p>Confirmed directly, passing <code>None</code> itself clears a name back out: <code>df_named.rename_axis(index=None).index.name</code> is <code>None</code> again — the inverse of Section 1's string-naming call, not an error.</p>
+
+<h2>4 · Why the name matters: reset_index() reads it back out as a real column</h2>
+<p>Confirmed directly, this is the concrete payoff tying <code>.rename_axis()</code> to Lesson 31's own <code>reset_index()</code>: once an index has a name, pulling it back out as an ordinary column uses that name instead of pandas' generic fallback:</p>
+<pre><code>df.reset_index().columns.tolist()                      <span class="cm"># ['index', 'a', 'b']       -- no name set, generic fallback</span>
+df.rename_axis(<span class="str">"row_id"</span>).reset_index().columns.tolist()   <span class="cm"># ['row_id', 'a', 'b']      -- confirmed, the real name used</span></code></pre>
+<p>Confirmed directly, a <code>MultiIndex</code> accepts a list of names, one per level, the same per-level pattern Lesson 52's <code>.droplevel()</code> already established for addressing individual index levels:</p>
+<pre><code>mi_df.rename_axis(index=[<span class="str">"letter"</span>, <span class="str">"num"</span>]).index.names   <span class="cm"># ['letter', 'num']</span></code></pre>
+
+<div class="interview">
+<p><strong>Q: "What's the difference between rename() and rename_axis() — when would you reach for each?"</strong> A strong answer, out loud: <em>"rename() relabels actual values on an axis — say, fixing one column's spelling or renaming a specific index entry — it's a value-level dict or lambda lookup. rename_axis() is a completely different, smaller job: it sets or clears the NAME metadata attached to the whole axis, like giving the index itself a label, separate from any of the row labels sitting on it. The place I'd actually reach for rename_axis() in practice is right before reset_index() — if the index doesn't have a name, reset_index() dumps it into a generic column called 'index', which is rarely what you want in a real pipeline; naming the axis first with rename_axis() means that column comes out properly named instead. One thing I'd watch for: if you pass a function instead of a string, it runs on the current axis name, not on the labels — and if that name is still None, the function call itself can blow up, so I'd set a real name first or guard for None inside the function."</em> The signal: naming the value-vs-axis-name distinction explicitly and the reset_index() payoff, not just "it renames things."</p>
+</div>
+
+<h2>Scope line</h2>
+<p>This lesson covers <code>.rename_axis()</code>'s confirmed job (setting/clearing an axis's own <code>name</code> metadata, distinct from <code>.rename()</code>'s value-level relabeling), the confirmed independent <code>index=</code>/<code>columns=</code>/<code>axis=</code> targeting, the confirmed not-in-place-by-default behavior and deprecated <code>inplace=True</code>, the confirmed function-on-the-name behavior and its <code>None</code>-name <code>TypeError</code> trap, the confirmed <code>None</code>-clears-the-name behavior, the confirmed <code>reset_index()</code> payoff, and the confirmed per-level list form on a <code>MultiIndex</code>. It does not cover renaming index/column *values* (<code>.rename()</code>, already used informally in Lessons 21/55) or building a <code>MultiIndex</code> from scratch, out of scope per this lesson's own narrow axis-name focus.</p>
+
+<h2>Try it — self-checking practice (~20 min)</h2>
+<p>Open <code>practice/144_rename_axis.py</code>, replace each <code>...</code>, and re-run until every check prints ✓:</p>
+<pre><code>cd ~/learning/data && uv run --with pandas python3 practice/144_rename_axis.py</code></pre>
+<p>Exercise 1 confirms the Section 1-2 basics: <code>.rename_axis()</code> sets the axis name without touching any row/column values, and <code>index=</code>/<code>columns=</code> each target their own axis independently. Exercise 2 confirms the Section 3-4 trap and payoff: a function runs on the current name (and fails loudly on an unnamed, <code>None</code> axis) rather than on the labels, and a named axis flows through into <code>reset_index()</code>'s new column name instead of the generic <code>"index"</code> fallback.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory — no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="Confirmed directly: .rename_axis() only ever touches the NAME metadata attached to an axis (index.name / columns.name). The actual row/column labels sitting on that axis are never changed by it -- that is .rename()'s job instead.">
+    <p class="stem">Confirmed directly, what does <code>df.rename_axis("row_id")</code> actually change?</p>
+    <button class="opt" data-ok>only the index axis's own name metadata, not any row label value</button>
+    <button class="opt">every row label value, replacing each one with "row_id" plus a number</button>
+    <button class="opt">the DataFrame's own variable name as shown in a debugger or notebook</button>
+  </div>
+  <div class="q" data-why="Confirmed directly: passing a function to rename_axis() calls that function on the CURRENT axis name string (or None), not on the row/column labels. If the axis was never named, that name is None, and calling a string method like str.upper on None raises a TypeError -- pandas does not guard this call.">
+    <p class="stem">Confirmed directly, calling <code>df.rename_axis(index=str.upper)</code> on a DataFrame whose index was never named raises what?</p>
+    <button class="opt" data-ok>a loud TypeError, because str.upper runs on the current name, which is None</button>
+    <button class="opt">nothing at all, it silently leaves the unnamed index exactly as it was</button>
+    <button class="opt">a brand new index where every single label text is now fully uppercased</button>
+  </div>
+  <div class="q" data-why="Confirmed directly: reset_index() uses the index's own name, if one is set via rename_axis(), as the label for the new column it creates. With no name set, it falls back to the generic literal column name 'index' instead.">
+    <p class="stem">Confirmed directly, calling <code>df.rename_axis("row_id").reset_index()</code> produces a new column named what?</p>
+    <button class="opt" data-ok>row_id -- the axis's own confirmed name, carried straight into reset_index now</button>
+    <button class="opt">index -- the generic fallback name used regardless of any prior naming</button>
+    <button class="opt">None -- reset_index always clears any name it happens to find beforehand</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> the official pandas <a href="https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.rename_axis.html"><code>DataFrame.rename_axis()</code></a> API reference (per <code>RESOURCES.md</code>'s pandas User Guide grouping, ~5 min) — the page documents the <code>mapper</code>/<code>index=</code>/<code>columns=</code>/<code>axis=</code> signature directly; the function-on-the-name behavior, its <code>None</code>-name <code>TypeError</code>, and the deprecated-<code>inplace=</code> warning are confirmed directly in this lesson's own scratch sandbox (pandas 3.1.1, numpy 2.5.5).</p>
+
+<p class="next">All glossed terms are collected in the <a href="../reference/glossary.html">glossary</a> — <code>.rename_axis()</code> is new today, added right after Lesson 143's <code>Series.str.cat()</code> entry.<br>
+<strong>Next lesson:</strong> this round's own fresh scan found zero further candidates among the batch it checked today — a future round owes a brand new fresh scan with nothing pre-committed, per this course's standing convention.<br><br>
+💬 Anything unclear — the rename() vs rename_axis() split, the None-name function trap, or the practice file? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

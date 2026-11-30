@@ -8827,3 +8827,89 @@ along the Phase 2 spine, adapted to the learning records.
   specifically now carries two rounds' worth of steer toward it (this round's
   own brief and Day 74's close both named it), so the next round should treat
   dbt as the default unless a sharper Kafka or Airflow gap turns up first.
+
+- 2026-11-30 (headless 06:00 run, Day 76 generated): seventy-sixth lesson,
+  `0076-dbt-snapshot-missed-intermediate-change.html`. Confirmed via the
+  filesystem that no `lessons/0076-*.html` existed and no `n: 76` row was in
+  `assets/nav.js` before starting. Read `MISSION.md`, `PLAN.md`, this file's
+  tail through Day 75's close, `RESOURCES.md`, and the last several lesson
+  filenames before picking anything.
+  **Topic choice:** Day 75's own close steered toward dbt by default this
+  round. Audited every Phase 2a bullet in `PLAN.md` against actual lesson
+  history first — layering, snapshots/SCD2, Jinja/macros, packages, unit
+  tests, incremental strategies, docs/exposures/contracts, CI — and found
+  each already has a first-pass lesson, several with deep follow-ups since
+  (Day 70's primary/foreign key constraints on Day 14's contract, Day 57's
+  `dbt retry`, Days 59/60's selector methods). Reread Day 9's own snapshot
+  lesson closely rather than picking a brand-new PLAN bullet, the same
+  re-audit method Days 38/39/41/42/43 used, and found a real, distinct,
+  never-built gap: Day 9 proved a `timestamp`-strategy snapshot catches one
+  change between two runs; Day 43 later closed the hard-delete gap in the
+  same lesson; neither ever tested what happens when the tracked column
+  changes *twice* before the next scheduled `dbt snapshot` run (Days 7/19
+  both put that run on a schedule, not after every write) — the intermediate
+  value is silently lost with no config able to catch it, a real and
+  distinct failure mode from the hard-delete one. No file in the learner's
+  repo needed editing to demonstrate the gap (Day 9's existing
+  `restaurants_snapshot.sql` and `fct_orders_with_commission.sql` are
+  untouched); today's only new build artifact is one singular test,
+  `tests/assert_no_large_commission_jump.sql`, given as a TODO using Day
+  44's own `LAG()`-over-`partition by` generic-test mechanism, not new
+  syntax. No pandas, no Python-language teaching, no API/idempotency
+  re-derivation — grepped the finished lesson for all three and found none.
+  **Verification:** spawned a research sub-agent to verify the core claim
+  against the installed `dbt-postgres==1.11.0` package's own macro source
+  (`helpers.sql`, `strategies.sql`) rather than trusting memory, since no
+  `WebFetch` tool was available this round either. Confirmed: a snapshot
+  only ever diffs the live source row against its own last recorded
+  version, no CDC, so an intermediate value between two runs leaves zero
+  trace; corrected one nuance the sub-agent caught before it reached the
+  lesson text — for the `timestamp` strategy specifically, the surviving
+  row's `dbt_valid_from` is bound to the source's own real `updated_at`
+  value, not the snapshot run's wall-clock time (that run-time-stamping
+  behavior is specific to the `check` strategy with no `updated_at` given).
+  Built a real scratch project at the repo root (`.scratch-dataeng-76/`, per
+  this file's own convention, not `/tmp`) with Day 9's exact
+  `restaurants_snapshot.sql` and a `sources.yml`, ran `uv run --with
+  "dbt-postgres==1.11.0" dbt parse --profiles-dir .`, grepped for `Error`
+  (none found) since dbt exits 0 through a pipe regardless — then deleted
+  the scratch directory. No live Postgres reachable this round, so Section
+  2's actual `psql` output and Section 4's test failure/pass output are
+  hand-derived from the confirmed mechanism and this project's own row
+  shapes, not captured from a live run — flagged in the lesson's own scope
+  line, the same honesty convention recent rounds have used.
+  Checked `reference/glossary.html` for "change data capture" before
+  drafting a new `<dfn>` term and found it already defined under Day 23
+  (Kafka Connect/Debezium) — dropped the planned new glossary entry entirely
+  and reused the existing term as plain prose plus a same-page anchor link
+  instead of duplicating it. No new glossary section this round, a genuine
+  first for this course's open-ended phase; the lesson's own closing line
+  says so explicitly rather than falsely claiming new terms were added.
+  Quiz word counts checked by hand, word by word, across all four
+  questions' three options each (first draft came up uneven on all four:
+  9/8/9, 7/8/9, 8/7/10, 8/7/7) — several edit passes per question to reach a
+  clean 9/9/9, 8/8/8, 8/8/8, 7/7/7 split. HTML structure verified via paired
+  open/close tag counts on every tag that appears (`div` 9/9, `p` 24/24,
+  `code` 35/35, `button` 12/12, `script` 3/3, `pre` 9/9, `h2` 7/7, `h1` 1/1,
+  `em` 9/9, `strong` 7/7, `a` 3/3) and a bare-`&` regex scan — zero bare `&`
+  found. One real bug caught and fixed during this pass: an orphan `</p>`
+  with no matching open tag inside a `<div class="callout">` block
+  (Section 2), left over from an earlier draft — found by the tag-count
+  mismatch itself (`p` 24 open vs 25 close), not by eye.
+  Registered Lesson 76 in `assets/nav.js` right after the `n: 75` entry,
+  dated 2026-11-30.
+  `dataeng/learning-records/` was not touched this round — today's pick came
+  from closely rereading this course's own already-published Day 9 content
+  for an untested edge, not a new durable fact about the learner distinct
+  from the single 2026-09-14 baseline record on file.
+  **Next up:** this round gave dbt its fourth round of recent fresh-gap
+  attention (70, and now 76), closing a real Day 9 edge case distinct from
+  Day 43's hard-delete gap. Left open and unbuilt: Day 73's
+  `map_index_template`-from-return-value half, Day 70's model-level
+  composite-key constraints (still blocked — no table in this project has a
+  composite natural key), and the standing `airflow db migrate`/`airflow
+  dags test` approval-gate block, now forty-two rounds (35-76) without a
+  human grant. A future round's gap-scan should weigh Kafka or Airflow next
+  — both have gone two rounds without fresh attention (Kafka since 74,
+  Airflow since 75 counting only the XComArg half) — unless a sharper named
+  follow-up or learner signal turns up first.

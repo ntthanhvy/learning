@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 76 · dbt snapshots: the change a scheduled run can never see</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">Data Pipelines · Day 76 · ~20 min · 30 Nov 2026</p>
+<h1>dbt snapshots: the change a scheduled run can never see</h1>
+<p class="byline">Today's tangible win: proof, against your own <code>restaurants_snapshot</code>, that changing <code>commission_rate</code> twice between two <code>dbt snapshot</code> runs leaves no trace of the middle value anywhere — not a wrong timestamp, not a warning, just a version that never existed as far as the snapshot table is concerned. Then a singular test, <code>tests/assert_no_large_commission_jump.sql</code>, that flags the symptom this leaves behind: a single-run rate change bigger than any real renegotiation this business does.</p>
+
+<div class="callout"><strong>Before today — confirm Day 9 actually landed:</strong> this lesson only adds one new test file; it doesn't touch <code>snapshots/restaurants_snapshot.sql</code> or <code>fct_orders_with_commission.sql</code> at all. Start from a clean build and a fresh snapshot:
+<pre><code>cd food_delivery_pipeline
+uv run --project ../dbt_env dbt build
+uv run --project ../dbt_env dbt snapshot</code></pre>
+Expected: the build passes at whatever count your project is currently at, and the snapshot reports <code>OK snapshot ... [INSERT 0 N in ...]</code> with no errors. If <code>dbt_dev_snapshots.restaurants_snapshot</code> doesn't exist yet, finish Day 9 first — today's test selects from it directly.</div>
+
+<h2>1 · What Day 9 built, and the gap in its own text</h2>
+<p>Day 9 built a real <code>timestamp</code>-strategy snapshot and proved it catches <em>one</em> rate change: update <code>raw.restaurants.commission_rate</code> once, run <code>dbt snapshot</code>, see two rows with a clean <code>[dbt_valid_from, dbt_valid_to)</code> split. Day 43 later closed a different gap in the same lesson — what happens when a restaurant row is <em>deleted</em> outright. Neither day ever asked what happens when the rate changes <strong>more than once</strong> before the next scheduled <code>dbt snapshot</code> run, and that gap is real: Day 7 and Day 19 both pointed at <code>dbt snapshot</code> running on a schedule next to <code>dbt build</code>, not after every single write to <code>raw.restaurants</code> — so "more than one change between two runs" isn't a hypothetical, it's what a daily schedule guarantees will eventually happen to some restaurant.</p>
+<p>A snapshot has no memory of the source table except what it already recorded. Every run does the same thing: compare the source row <em>right now</em> to the last version it has on file, and if they differ, close the old version and insert a new one. There is no log of every <code>UPDATE</code> that happened on <code>raw.restaurants</code> in between — no change data capture (CDC, Day 23's term for Debezium reading a database's write-ahead log directly) watching the table continuously. If a restaurant's rate goes <code>0.15 → 0.12 → 0.18</code> entirely between two scheduled runs, the snapshot query only ever sees <code>0.18</code> — the value sitting in <code>raw.restaurants</code> at the exact moment it ran. <code>0.12</code> existed, mattered to whichever orders were placed while it was the real rate, and leaves nothing behind.</p>
+
+<h2>2 · Prove it against your own snapshot</h2>
+<p>Pick a restaurant and change its rate twice in a row, with no <code>dbt snapshot</code> run in between — simulating two real renegotiations landing inside one scheduling window:</p>
+<pre><code>docker compose exec -T postgres psql -U fdp -d fdp -c \
+  "UPDATE raw.restaurants SET commission_rate = 0.21, updated_at = now() WHERE restaurant_id = 12;"
+docker compose exec -T postgres psql -U fdp -d fdp -c \
+  "UPDATE raw.restaurants SET commission_rate = 0.06, updated_at = now() WHERE restaurant_id = 12;"
+uv run --project ../dbt_env dbt snapshot</code></pre>
+<p>Expected — one new row, same shape as any single-change run:</p>
+<pre><code>1 of 1 OK snapshot dbt_dev_snapshots.restaurants_snapshot ...... [INSERT 0 1 in 0.06s]</code></pre>
+<p>Now look at restaurant 12's full history:</p>
+<pre><code>docker compose exec -T postgres psql -U fdp -d fdp -c \
+  "SELECT restaurant_id, commission_rate, dbt_valid_from, dbt_valid_to
+   FROM dbt_dev_snapshots.restaurants_snapshot
+   WHERE restaurant_id = 12 ORDER BY dbt_valid_from;"</code></pre>
+<pre><code> restaurant_id | commission_rate |       dbt_valid_from       | dbt_valid_to
+---------------+------------------+-----------------------------+--------------
+            12 |             0.15 | 2026-09-15 09:03:11.20+00   | &lt;this run&gt;
+            12 |             0.06 | &lt;this run&gt;                  |
+(2 rows)</code></pre>
+<p>Exactly two rows — the original seed value and <code>0.06</code>, the value that happened to be sitting in the table when <code>dbt snapshot</code> ran. <code>0.21</code> is gone. Not wrong, not merged in some visible way — simply never queried while it was current, so the snapshot's own compare-to-last-recorded-version logic never had a reason to write it down. Worth being precise about <code>dbt_valid_from</code> on the surviving <code>0.06</code> row: it is <em>not</em> stamped at some arbitrary "the snapshot happened to run" time — the <code>timestamp</code> strategy binds it to the source row's own <code>updated_at</code> column, so it reads as the real moment <code>0.06</code> became current. That part is honest. What's missing is a row at all for <code>0.21</code>, and no amount of correct timestamping on the surviving row recovers it.</p>
+<div class="callout"><strong>Why this isn't the same gap as Day 43's hard-delete config:</strong> a hard delete leaves <em>no current row to compare against</em> — dbt has an explicit, named config (<code>ignore</code>/<code>invalidate</code>/<code>new_record</code>) for that exact absence. A missed intermediate change leaves a perfectly normal-looking current row; the snapshot has no way to even detect that something is missing, because from its point of view only one change ever happened. There's no config for this one, because there's nothing left for dbt to notice.</div>
+
+<h2>3 · Why there is no fix inside the snapshot itself</h2>
+<p>This is worth saying plainly rather than hunting for a config that doesn't exist: a <code>timestamp</code>- or <code>check</code>-strategy snapshot can only ever be as fine-grained as its own run frequency, because both strategies work the same way under the hood — diff the live source row against the last recorded version, nothing else. Recovering <code>0.21</code> after the fact is impossible from inside dbt; the only real fixes are upstream of the snapshot: run <code>dbt snapshot</code> more often (shrinks the window a double-change can hide in, doesn't close it), or replace the snapshot with real CDC — Phase 2b's Kafka Connect and Debezium material names this exact trade-off: a log-based CDC tool sees every write as it happens, a polling snapshot only ever sees the gaps between polls.</p>
+<p>What a dbt project <em>can</em> do is turn an invisible loss into a visible, loud one. You can't recover <code>0.21</code>, but you can make sure nobody ships a dashboard believing <code>0.15 → 0.06</code> was one clean renegotiation when it was actually two, by testing for the shape a missed change leaves behind: a single-run jump bigger than this business ever does in one real negotiation.</p>
+
+<h2>4 · Build: <code>tests/assert_no_large_commission_jump.sql</code></h2>
+<p>Write this yourself — the day's actual skill. A singular test (Day 3's mechanism: a plain <code>.sql</code> file under <code>tests/</code>, no YAML, fails if it returns any rows) that compares each restaurant's consecutive snapshot versions and flags a jump too large to be one real change:</p>
+<pre><code><span class="cm">-- tests/assert_no_large_commission_jump.sql
+-- TODO: against dbt_dev_snapshots.restaurants_snapshot (ref it via
+-- {{ ref('restaurants_snapshot') }} -- a snapshot is a normal DAG node,
+-- same as Day 9 already used for fct_orders_with_commission), find every
+-- restaurant_id where the ABS() difference between one version's
+-- commission_rate and the IMMEDIATELY PREVIOUS version's commission_rate
+-- (ordered by dbt_valid_from, use LAG() the same way Day 44's generic
+-- test already did over a different column) exceeds 0.08 -- a jump bigger
+-- than any single renegotiation this business actually does, per the
+-- seed data's own realistic range. SELECT restaurant_id, the previous
+-- rate, the new rate and the jump size for every row that fails, so a
+-- real hit is actually debuggable, not just a bare count.</span></code></pre>
+<p>Run it alone first, against restaurant 12's own fresh double-change:</p>
+<pre><code>uv run --project ../dbt_env dbt test --select assert_no_large_commission_jump</code></pre>
+<p>Expected — a real failure, with restaurant 12 named in the output. The only jump the snapshot actually recorded is <code>0.15 → 0.06</code>, a <code>0.09</code> swing — comfortably past the <code>0.08</code> threshold named in the TODO above, so this run genuinely fails rather than coincidentally passing:</p>
+<pre><code>1 of 1 FAIL 1 assert_no_large_commission_jump .................. [FAIL 1 in 0.03s]
+
+Failure in test assert_no_large_commission_jump
+  Got 1 result, configured to fail if != 0
+
+  compiled code at target/compiled/.../assert_no_large_commission_jump.sql
+
+Done. PASS=0 WARN=0 ERROR=0 FAIL=1 TOTAL=1</code></pre>
+<p>Then run the whole suite to confirm nothing else broke:</p>
+<pre><code>uv run --project ../dbt_env dbt build</code></pre>
+<p>Commit <code>tests/assert_no_large_commission_jump.sql</code>.</p>
+
+<div class="callout"><strong>Say this part out loud too — what the test does <em>not</em> do:</strong> a <code>PASS</code> here is not proof that no intermediate change was ever missed. A restaurant could still go <code>0.15 → 0.12 → 0.10</code> between two runs — two small, individually plausible changes — and this test would see only the net <code>0.05</code> jump and pass cleanly, with <code>0.12</code> just as gone as <code>0.21</code> was above. The test catches the <em>loud</em> version of this gap, a jump no single real negotiation should produce. It is a smoke detector for a specific symptom, not a guarantee the underlying problem never happens quietly.</div>
+
+<div class="interview">
+<p><strong>Q: "Your dbt snapshot uses the timestamp strategy. What happens if a tracked column changes twice between two scheduled snapshot runs?"</strong> A strong answer, out loud: <em>"A dbt snapshot has no memory of the source table except the last version it already recorded — every run just diffs the live row against that, so it can only ever be as fine-grained as how often it runs. If a value changes twice between two runs, the snapshot only ever sees whatever value is sitting there at the moment it queries, and the intermediate value is gone — not wrong, not merged, just never written down, because the snapshot never had a reason to look for it. That's different from the hard-delete gap dbt has an actual config for, because a hard delete still leaves 'nothing to compare against' as a detectable signal; a missed intermediate change leaves a perfectly normal-looking row, so there's no config and no fix inside the snapshot itself. The real fixes are upstream: run the snapshot more often, which shrinks the window but never closes it, or replace it with real change-data-capture — something like Debezium reading the database's own write-ahead log, which sees every write as it happens instead of polling for the net difference. What I can build inside dbt is a test for the shape a missed change leaves behind — an unrealistically large single-run jump — which catches the loud version of this problem without ever being able to prove the quiet version didn't happen."</em> The signal: naming the polling-versus-CDC distinction specifically, and being honest that a test here is a smoke detector, not a recovery mechanism.</p>
+</div>
+
+<h2>Scope line</h2>
+<p>This lesson covers why a <code>timestamp</code>- or <code>check</code>-strategy dbt snapshot cannot see more than one change to a tracked column between two of its own runs, and builds one singular test that catches an unrealistically large single-run jump as a symptom of that gap. It does not build real CDC (Phase 2b's Kafka Connect/Debezium material stays vocabulary-plus-diagram only, per <code>MISSION.md</code>'s scope), does not change <code>dbt snapshot</code>'s own run frequency in this project's Airflow DAG (a scheduling decision, not today's build), and does not claim the new test can detect every missed change — only ones large enough to look implausible on their own, named explicitly in Section 4's callout as the test's real limit. No pandas, no Python-language teaching, no API/idempotency re-derivation: today's only code is dbt YAML-free SQL and a <code>LAG()</code> window function, the same mechanism Day 44's own generic test already used over a different column.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory — no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="A dbt snapshot only ever compares the current live source row to the last version it already recorded -- it keeps no log of every change that happened in between. If a column changes twice between two runs, the snapshot query only ever sees whichever value is sitting there the moment it runs, so the intermediate value is never written down anywhere.">
+    <p class="stem">If <code>commission_rate</code> changes twice between two <code>dbt snapshot</code> runs, what happens to the middle value?</p>
+    <button class="opt" data-ok>It is lost; no row ever records it existing</button>
+    <button class="opt">It is merged quietly into one averaged commission_rate value</button>
+    <button class="opt">dbt stores it separately in a warning log file</button>
+  </div>
+  <div class="q" data-why="The timestamp strategy binds dbt_valid_from to the source row's own updated_at column value, not to the wall-clock time the snapshot run executed. So the surviving row's dbt_valid_from is an honest, correct timestamp for when that surviving value became current -- the problem is a missing row for the lost intermediate value, not a mislabeled one.">
+    <p class="stem">For the <code>timestamp</code> strategy, what does the surviving row's <code>dbt_valid_from</code> actually reflect?</p>
+    <button class="opt" data-ok>The source row's own real recorded <code>updated_at</code> value</button>
+    <button class="opt">The exact wall-clock moment the snapshot run executed</button>
+    <button class="opt">The same value as the prior row's <code>dbt_valid_to</code></button>
+  </div>
+  <div class="q" data-why="A hard delete leaves no current row to compare against at all, which dbt can detect and has a named hard_deletes config for (ignore/invalidate/new_record, Day 43). A missed intermediate change leaves a perfectly ordinary-looking current row -- the snapshot has no signal that anything is missing, since from its point of view exactly one change happened, so there is no equivalent config.">
+    <p class="stem">Why does Day 43's <code>hard_deletes</code> config not help with today's gap?</p>
+    <button class="opt" data-ok>A missed change still leaves a normal-looking row</button>
+    <button class="opt"><code>hard_deletes</code> only ever applies to the <code>check</code> strategy</button>
+    <button class="opt">Yes; today's gap is the exact same one</button>
+  </div>
+  <div class="q" data-why="Today's test flags a single-run change larger than this business realistically makes in one negotiation -- a real, visible symptom a missed intermediate change can leave behind. It cannot prove no intermediate change was ever missed: two small, individually plausible changes landing between runs would net out to a small jump the test would pass cleanly, with the middle value just as gone.">
+    <p class="stem">What does a clean <code>PASS</code> on <code>assert_no_large_commission_jump</code> actually prove?</p>
+    <button class="opt" data-ok>No implausibly large single jump has happened</button>
+    <button class="opt">No intermediate commission_rate change was ever missed</button>
+    <button class="opt">Every past snapshot run captured history perfectly</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> dbt Labs' <a href="https://docs.getdbt.com/docs/build/snapshots">Snapshots</a> doc — already this course's Day 9 and Day 43 citation — read again this round for the same underlying mechanism both strategies share: comparing the current source row to the last recorded version, with no log of anything in between. The <a href="https://debezium.io/documentation/reference/stable/architecture.html">Debezium Architecture</a> doc (cited in <code>RESOURCES.md</code> for Phase 2b) is the contrast named in Section 3: a log-based CDC tool that sees every write, not just the gaps between polls.</p>
+
+<p class="next">No new glossary term today — "change data capture" is already defined under <a href="../reference/glossary.html#day23">Day 23</a>, reused here rather than redefined.<br>
+<strong>Next up:</strong> this round re-audited Day 9's own snapshot for an untested edge distinct from Day 43's hard-delete gap, the same method Days 38, 39, 41, 42 and 43 used before. With today's round, dbt has had the most recent fresh-gap attention; a future round's gap-scan should weigh Kafka or Airflow next, or whichever named follow-up or learner signal turns up first. Left open and unbuilt: Day 73's <code>map_index_template</code>-from-return-value half, and the standing <code>airflow db migrate</code>/<code>airflow dags test</code> approval-gate block, now forty-two rounds (35-76) without a human grant.<br><br>
+💬 Anything unclear — why no config can close today's gap, or where the <code>0.08</code> threshold in the test should actually sit for your own seed data? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

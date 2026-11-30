@@ -13246,3 +13246,31 @@ rounds have recorded, unchanged by this round since no fresh grep
 sweep was run on them; FluentValidation and Polly/.NET resilience
 libraries remain deliberately out of scope per MISSION.md's "concepts
 first" rule.
+
+## 2026-11-30 — Lesson 148: NavigationEntry.IsLoaded, the flag three loading strategies share
+
+Idempotency confirmed first (`lessons/` topped out at 0147, no `n: 148`
+in `nav.js`). Picked Lesson 147's own top deferred candidate —
+`IsLoaded` — since a fresh `WebFetch` of Lesson 147's Explicit Loading
+source confirmed (again) it says nothing about the property, and a
+dedicated fetch of the `NavigationEntry.IsLoaded` API reference page
+supplied the real content: a settable bool, set by `Include()`/
+`ThenInclude()`/`Load()`/`LoadAsync()`, a no-op guarantee on repeat
+`Load()` calls once true, and the documented false-can-under-report/
+never-over-report asymmetry (used as the lesson's main "gotcha").
+Closes out every loading-strategy candidate named across Lessons
+106/146/147. Quiz options rewritten several rounds to hit exact
+equal word counts per question (8/8/8/8, 8/8/8/8, 9/9/9/9, 9/9/9/9) —
+each confirmed via a scratch Node script, along with full tag-balance
+(all 18 checked tag types matched), exactly one `data-ok` per question,
+the one `dfn`'s `data-en`/`data-vn` pair, and zero unescaped `&`.
+`node --check` clean on `nav.js`/`gloss.js`/`quiz.js` before and after
+the `nav.js` edit. Added one glossary row (`IsLoaded`, 437→438 `<tr>`,
+grep-confirmed no prior collision, tag-balance confirmed after too).
+No code scaffold this round — C# API-shape lesson, no runnable
+snippet to build-check, same as Lesson 147's non-code sections.
+`bin/record-progress backend lesson_generated --day 148 --lesson
+0148-efcore-isloaded-navigationentry.html` ran directly and succeeded.
+`git status --short backend/` confirmed the diff is scoped to exactly
+`nav.js`, `glossary.html`, this entry, and the new lesson file; scratch
+dir `.scratch-backend-148/` deleted before finishing.

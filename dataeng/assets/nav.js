@@ -88,6 +88,7 @@
     { n: 73, date: "2026-11-27", title: "Airflow map_index_template: naming a mapped instance, not just numbering it", file: "lessons/0073-airflow-map-index-template.html" },
     { n: 74, date: "2026-11-28", title: "Kafka static membership: when both members overrun their windows at once", file: "lessons/0074-kafka-static-membership-simultaneous-overrun.html" },
     { n: 75, date: "2026-11-29", title: "Airflow: an XComArg straight into .expand_kwargs(), no list wrapper", file: "lessons/0075-airflow-expand-kwargs-xcomarg.html" },
+    { n: 76, date: "2026-11-30", title: "dbt snapshots: the change a scheduled run can never see", file: "lessons/0076-dbt-snapshot-missed-intermediate-change.html" },
   ];
 
   const REFS = [

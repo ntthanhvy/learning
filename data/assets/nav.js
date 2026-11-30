@@ -294,6 +294,8 @@
       file: "lessons/0142-np-ptp.html" },
     { n: 143, date: "2026-11-29", title: "Series.str.cat(): string concatenation, and the NaN-skip vs NaN-propagate trap",
       file: "lessons/0143-str-cat.html" },
+    { n: 144, date: "2026-11-30", title: ".rename_axis(): naming the axis itself, and the None-name function trap",
+      file: "lessons/0144-rename-axis.html" },
   ];
 
   const REFS = [

@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 124 · Path.stat(): file metadata without opening the file</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">Python Intensive · Lesson 124 · ~20 min · 30 Nov 2026</p>
+<h1><code>Path.stat()</code>: file metadata without opening the file</h1>
+<p class="byline">Day 13's <code>pathlib</code> taught <code>.exists()</code>, <code>.is_file()</code>, and <code>.is_dir()</code> — three yes/no questions about a path. There's a whole layer of detail underneath those three answers that none of them expose: how big is the file, when was it last changed, who can read or write it. <code>Path.stat()</code> (and the lower-level <code>os.stat()</code> it calls) is the one call that answers all of that at once, straight from the filesystem, without opening the file's contents at all.</p>
+
+<div class="callout"><strong>Bridge from SQL:</strong> a file's stat result is like a row from a database's own system catalog — <code>information_schema.tables</code> reporting a table's row count or last-modified time without you running <code>SELECT *</code> on the table itself. <code>.stat()</code> answers "what does the filesystem know about this file" without touching what's actually inside it.</div>
+
+<h2>1 · One call, one object: <code>os.stat_result</code></h2>
+<p>Calling <code>.stat()</code> on a <code>Path</code> asks the operating system for everything it tracks about that file in a single system call, returned as one object:</p>
+<pre><code><span class="kw">from</span> pathlib <span class="kw">import</span> Path
+
+p = Path(<span class="str">"sample.txt"</span>)
+p.write_text(<span class="str">"hello\nworld\n"</span>)
+
+st = p.stat()
+<span class="kw">print</span>(<span class="builtin">type</span>(st))    <span class="cm"># confirmed live: &lt;class 'os.stat_result'&gt;</span>
+<span class="kw">print</span>(st.st_size)   <span class="cm"># confirmed live: 12</span></code></pre>
+<p><dfn data-en="Path.stat() returns an os.stat_result object holding everything the filesystem tracks about a file in one call -- confirmed live, calling it does not open or read the file's contents at all, it only reads filesystem metadata; os.stat(path_as_string) returns the exact same type and same values for the same path" data-vn="giữ nguyên &quot;stat()&quot; — trả về object os.stat_result chứa mọi metadata filesystem biết về 1 file, trong 1 lần gọi; xác nhận trực tiếp: không mở hay đọc nội dung file, chỉ đọc metadata; os.stat(path dạng string) trả về đúng cùng type và cùng giá trị cho cùng 1 path"><code>Path.stat()</code></dfn> is a thin wrapper — confirmed live, <code>os.stat("sample.txt").st_size == p.stat().st_size</code> is <code>True</code>, the exact same underlying call either way. Every field on the result starts with <code>st_</code>, a naming convention carried over from the C <code>stat()</code> system call this wraps.</p>
+
+<h2>2 · <code>st_size</code> and <code>st_mtime</code>: size and last-modified time</h2>
+<p>The two fields reached for most often — a file's size in bytes, and when it was last written to:</p>
+<pre><code>st = p.stat()
+<span class="kw">print</span>(st.st_size)    <span class="cm"># confirmed live: 12 (bytes)</span>
+<span class="kw">print</span>(st.st_mtime)   <span class="cm"># confirmed live: 1796011514.5336068</span></code></pre>
+<p><dfn data-en="st_mtime is a float: seconds since the Unix epoch (1970-01-01 UTC), the same raw representation Day 14's datetime module converts to/from with fromtimestamp() -- confirmed live, time.ctime(st.st_mtime) turned the raw float into a readable string" data-vn="giữ nguyên &quot;st_mtime&quot; — số thực (float): số giây kể từ Unix epoch (1970-01-01 UTC), đúng dạng thô mà module datetime (Day 14) convert qua lại bằng fromtimestamp(); xác nhận trực tiếp time.ctime(st.st_mtime) đổi số thô này thành chuỗi đọc được"><code>st_mtime</code></dfn> is a plain <code>float</code> — seconds since the Unix epoch — not a ready-made date. Making it human-readable reaches back to Day 14's <code>datetime</code>, or a quick <code>time.ctime()</code>:</p>
+<pre><code><span class="kw">import</span> time
+<span class="kw">print</span>(time.ctime(st.st_mtime))   <span class="cm"># confirmed live: 'Mon Nov 30 11:05:14 2026'</span></code></pre>
+<p>This is exactly the field a cache-invalidation check or a "has this input file changed since last run" guard reaches for: compare a stored <code>st_mtime</code> against the current one, and skip reprocessing when they still match.</p>
+
+<h2>3 · Permission bits: <code>st_mode</code> and the <code>stat</code> module</h2>
+<p><code>st_mode</code> packs two different things into one integer: the file's type (regular file, directory, symlink, ...) and its permission bits (who can read/write/execute it) — both encoded as bits of the same number, which is why it needs its own decoder rather than being read directly:</p>
+<pre><code><span class="kw">import</span> stat
+
+<span class="kw">print</span>(st.st_mode)              <span class="cm"># confirmed live: 33188</span>
+<span class="kw">print</span>(<span class="builtin">oct</span>(st.st_mode))         <span class="cm"># confirmed live: '0o100644'</span>
+<span class="kw">print</span>(stat.filemode(st.st_mode))   <span class="cm"># confirmed live: '-rw-r--r--'</span></code></pre>
+<p><dfn data-en="stat.filemode(mode) decodes the raw integer st_mode into the familiar ls -l permission string, e.g. '-rw-r--r--' -- confirmed live; the leading character names the type (- for a regular file, d for a directory), then three rwx groups for owner/group/other" data-vn="giữ nguyên &quot;filemode()&quot; — decode số nguyên thô st_mode thành chuỗi permission quen thuộc kiểu ls -l, vd '-rw-r--r--'; xác nhận trực tiếp: ký tự đầu là loại (- file thường, d là directory), sau đó 3 nhóm rwx cho owner/group/other"><code>stat.filemode()</code></dfn> turns that raw integer into the familiar <code>ls -l</code>-style string — confirmed live, exactly what a terminal's own file listing shows. The standard library's <code>stat</code> module (plain <code>import stat</code>, unrelated to the method of the same name) supplies the named constants for decoding <code>st_mode</code> by hand instead of memorizing bit positions:</p>
+<pre><code><span class="kw">print</span>(stat.S_ISREG(st.st_mode))   <span class="cm"># confirmed live: True  -- regular file?</span>
+
+d = Path(<span class="str">"subdir"</span>)
+d.mkdir()
+<span class="kw">print</span>(stat.S_ISDIR(d.stat().st_mode))  <span class="cm"># confirmed live: True  -- directory?</span></code></pre>
+<p><dfn data-en="stat.S_ISREG(mode) and stat.S_ISDIR(mode) test whether a decoded st_mode names a regular file or a directory -- confirmed live, S_ISREG was True for a plain written file and S_ISDIR was True for a freshly made directory's own stat() result; Path.is_file()/.is_dir() from Day 13 call these same checks internally, so reaching for .stat() plus these is only needed when a permission or size detail is wanted at the same time" data-vn="giữ nguyên &quot;S_ISREG&quot;/&quot;S_ISDIR&quot; — kiểm tra st_mode đã decode có phải file thường / directory; xác nhận trực tiếp: S_ISREG ra True cho file vừa write, S_ISDIR ra True cho directory vừa tạo; Path.is_file()/.is_dir() (Day 13) tự gọi đúng các check này bên trong, nên chỉ cần .stat() cộng các hàm này khi cần thêm chi tiết permission/size cùng lúc"><code>stat.S_ISREG()</code>/<code>stat.S_ISDIR()</code></dfn> are what Day 13's <code>.is_file()</code>/<code>.is_dir()</code> call underneath — reach for those directly for a plain yes/no; reach for <code>.stat()</code> plus these when a permission or size detail is needed in the same breath.</p>
+
+<h2>4 · Changing permissions: <code>.chmod()</code></h2>
+<p><code>Path.chmod(mode)</code> sets a file's permission bits, taking the same octal numbers a shell's own <code>chmod</code> command uses:</p>
+<pre><code>p.chmod(<span class="num">0o600</span>)   <span class="cm"># owner: read+write; group/other: nothing</span>
+
+st2 = p.stat()
+<span class="kw">print</span>(stat.filemode(st2.st_mode))   <span class="cm"># confirmed live: '-rw-------'</span></code></pre>
+<p><dfn data-en="Path.chmod(mode) sets a file's permission bits from an octal integer, the same numbers a shell's chmod command takes (e.g. 0o600 = owner read+write, nothing for group/other) -- confirmed live, stat.filemode() on the result afterward showed exactly '-rw-------'; on Windows most of this bit range is ignored since its permission model works differently" data-vn="giữ nguyên &quot;chmod()&quot; — set permission bits từ số octal, đúng số mà lệnh chmod của shell dùng (vd 0o600 = owner đọc+viết, group/other không gì cả); xác nhận trực tiếp: filemode() sau đó ra đúng '-rw-------'; trên Windows phần lớn các bit này bị bỏ qua vì model permission khác hẳn"><code>.chmod()</code></dfn> changes real, persistent filesystem state — confirmed live here, but worth flagging that most of this bit range is meaningful on Linux/macOS and largely ignored on Windows, which models permissions differently.</p>
+
+<h2>5 · What <code>.stat()</code> raises when there's nothing there</h2>
+<p>Like Day 13's other filesystem-touching calls, <code>.stat()</code> fails loudly rather than guessing:</p>
+<pre><code><span class="kw">try</span>:
+    Path(<span class="str">"does-not-exist.txt"</span>).stat()
+<span class="kw">except</span> FileNotFoundError <span class="kw">as</span> e:
+    <span class="kw">print</span>(e)   <span class="cm"># confirmed live: [Errno 2] No such file or directory: 'does-not-exist.txt'</span></code></pre>
+<p>This is exactly why <code>.exists()</code> and <code>.stat()</code> don't need to be called together defensively — if the goal is actually reading the metadata (not just a yes/no check), the idiomatic shape is one <code>try</code>/<code>except FileNotFoundError</code> around the <code>.stat()</code> call itself, the same "ask forgiveness" pattern Day 8 taught for exceptions in general, rather than an <code>if p.exists(): p.stat()</code> that still has a tiny race window between the check and the call.</p>
+
+<div class="callout"><strong>Where pandas/NumPy go from here:</strong> neither library exposes filesystem metadata at all — <code>pd.read_csv()</code> cares about a file's contents, never its size, permissions, or mtime. A pipeline that needs to skip reprocessing an unchanged input file, or refuse to read a world-writable config, reaches for plain <code>os</code>/<code>pathlib</code> underneath pandas, not a pandas API. Not covered further here, per <code>MISSION.md</code>.</div>
+
+<h2>Try it — self-checking practice (~20 min)</h2>
+<p>Open <code>practice/124_stat_file_metadata.py</code>, follow the TODOs, and re-run until every check prints ✓:</p>
+<pre><code>cd ~/learning/python &amp;&amp; uv run python3 practice/124_stat_file_metadata.py</code></pre>
+<p>Standard library only — no <code>--with</code> flag needed. Exercises: reading <code>st_size</code> off a file this script writes itself, decoding <code>st_mode</code> with <code>stat.filemode()</code> after a <code>.chmod()</code> call, and catching <code>FileNotFoundError</code> from <code>.stat()</code> on a path that was never created.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory — no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="Path.stat() reads filesystem metadata only -- confirmed live, calling it on a file never opens or reads that file's actual contents, unlike open()/.read_text() which Day 13 taught for the contents themselves.">
+    <p class="stem">What does <code>Path("sample.txt").stat()</code> actually read, confirmed live?</p>
+    <button class="opt" data-ok>filesystem metadata only, never the actual file contents on disk</button>
+    <button class="opt">the full file contents, read the same way read_text() uses</button>
+    <button class="opt">only the first line of the file, guessing size roughly</button>
+  </div>
+  <div class="q" data-why="st_mtime is a plain float -- seconds since the Unix epoch (1970-01-01 UTC) -- confirmed live, needing time.ctime() or datetime.fromtimestamp() to become a human-readable date; it is not a ready-made date object on its own.">
+    <p class="stem">What type and shape is <code>st.st_mtime</code>, confirmed live?</p>
+    <button class="opt" data-ok>a float: seconds since the Unix epoch, not a date</button>
+    <button class="opt">a datetime object already converted into the current local timezone</button>
+    <button class="opt">a plain string already formatted for display like a timestamp</button>
+  </div>
+  <div class="q" data-why="Day 13's .exists()/.stat() combination still leaves a tiny race window between the check and the call -- the idiomatic fix, confirmed live, is one try/except FileNotFoundError wrapped directly around .stat() itself, the same ask-forgiveness shape Day 8 taught for exceptions generally.">
+    <p class="stem">Why prefer <code>try</code>/<code>except FileNotFoundError</code> around <code>.stat()</code> over an <code>if p.exists(): p.stat()</code> guard first?</p>
+    <button class="opt" data-ok>it avoids the race window between the check and call</button>
+    <button class="opt">exists() was removed in newer Python, so the guard fails</button>
+    <button class="opt">stat() always quietly returns None on any missing path instead</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> the standard library's <a href="https://docs.python.org/3/library/os.html#os.stat_result"><code>os.stat_result</code></a> docs for the field list, and the <a href="https://docs.python.org/3/library/stat.html"><code>stat</code></a> module docs for <code>filemode()</code> and the <code>S_IS*()</code> family.</p>
+
+<p class="next">New terms today are in the <a href="../reference/glossary.html#day124">glossary</a> under Day 124.<br>
+Cadence note: today is fresh day 1 of a brand-new three-fresh-then-review cycle (Days 124-126) — Day 125 should be fresh day 2, Day 126 fresh day 3, then Day 127 the next review day, spanning Days 124-126. <code>calendar</code> and <code>socket</code> remain the two longest-standing ruled-out candidates (thin content and scope-depth respectively); <code>selectors</code>, <code>sched</code>, and <code>signal</code> stay parked, skewing toward the OS/event-loop depth <code>MISSION.md</code> excludes, unless a heavier single-module topic doesn't turn up first.<br><br>
+💬 Anything unclear — the difference between <code>st_mode</code>'s file-type bits and its permission bits, or when <code>.chmod()</code> actually matters? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

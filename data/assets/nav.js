@@ -296,6 +296,8 @@
       file: "lessons/0143-str-cat.html" },
     { n: 144, date: "2026-11-30", title: ".rename_axis(): naming the axis itself, and the None-name function trap",
       file: "lessons/0144-rename-axis.html" },
+    { n: 145, date: "2026-12-01", title: "Series.replace() / DataFrame.replace(): value swap, not NaN-on-miss like .map()",
+      file: "lessons/0145-replace.html" },
   ];
 
   const REFS = [

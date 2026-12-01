@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 149 · Upsert, now in C# too (and the gap that stays open)</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+<p class="kicker">Backend Foundations · Lesson 149 · ~20 min</p>
+<h1>Upsert, now in C# too (and the gap that stays open)</h1>
+<p class="byline">Lesson 35 covered Postgres's <code>INSERT ... ON CONFLICT</code>: one statement that folds "check if it exists" and "write it" into a single atomic write, closing a check-then-act race between two concurrent inserts. Every other Go-only mechanism from that stretch of the course — rate limiting, optimistic locking, multi-tenancy, split queries — has since gotten an EF Core mirror. Upsert is different: EF Core has no native <code>ON CONFLICT</code> at all. Today's lesson is honest about that gap, what the closest tool (<code>ExecuteUpdate</code>) actually does instead, and why it doesn't close the race the way Postgres's own statement does.</p>
+
+<h2>1 · What EF Core actually ships: ExecuteUpdate, not upsert</h2>
+<p>EF Core 7 added a pair of bulk-write methods that skip the change tracker entirely: <dfn data-en="an EF Core extension method that runs a SQL UPDATE directly against the rows matched by a LINQ query, bypassing SaveChanges and the change tracker entirely -- takes effect immediately, in its own round trip, rather than being queued for a later SaveChanges call" data-vn="ExecuteUpdate (giữ nguyên) — extension method của EF Core, chạy trực tiếp 1 SQL UPDATE lên các row khớp với LINQ query, bỏ qua SaveChanges và change tracker hoàn toàn -- có hiệu lực ngay, trong 1 round trip riêng, không phải gom lại chờ SaveChanges">ExecuteUpdate</dfn> and its sibling <code>ExecuteDelete</code>. Compare the traditional, tracked way of hiding low-rated blogs against the direct way:</p>
+<pre><code><span class="cm">// traditional: load every matching row, track it, then SaveChanges
+// generates one UPDATE per row</span>
+<span class="kw">await foreach</span> (<span class="kw">var</span> blog <span class="kw">in</span> context.Blogs.Where(b =&gt; b.Rating &lt; <span class="dv">3</span>).AsAsyncEnumerable())
+{
+    blog.IsVisible = <span class="kw">false</span>;
+}
+<span class="kw">await</span> context.SaveChangesAsync();
+
+<span class="cm">// ExecuteUpdate: one UPDATE statement, no load, no tracking</span>
+<span class="kw">await</span> context.Blogs
+    .Where(b =&gt; b.Rating &lt; <span class="dv">3</span>)
+    .ExecuteUpdateAsync(setters =&gt; setters.SetProperty(b =&gt; b.IsVisible, <span class="kw">false</span>));</code></pre>
+<p>Per Microsoft's own docs, this "executes very efficiently in the database, without loading any data from the database or involving EF's change tracker." That efficiency story is real and useful on its own — but it only updates rows that already exist. It is not an insert-or-update primitive, and the docs say so plainly in their own "Limitations" section: "Only updating and deleting is currently supported; insertion must be done via <code>DbSet&lt;TEntity&gt;.Add</code> and <code>SaveChanges()</code>."</p>
+
+<h2>2 · So what does "claim a username" look like in EF Core?</h2>
+<p>Lesson 35's fix was one statement: try the insert, let <code>ON CONFLICT (username) DO NOTHING</code> swallow the collision instead of erroring. EF Core has no equivalent single call, so the honest translation is still two steps — catch the database's own unique-constraint error, the thing Lesson 35's whole lesson was about avoiding:</p>
+<pre><code><span class="kw">try</span>
+{
+    context.Usernames.Add(<span class="kw">new</span> Username { AccountId = accountId, Value = username });
+    <span class="kw">await</span> context.SaveChangesAsync();
+}
+<span class="kw">catch</span> (DbUpdateException ex) <span class="kw">when</span> (IsUniqueViolation(ex))
+{
+    <span class="kw">throw new</span> AlreadyClaimedException(username);
+}</code></pre>
+<p>This is slower and uglier than Postgres's own <code>ON CONFLICT</code>, not because EF Core's team missed the feature by accident, but because <code>SaveChanges()</code>'s whole design — queue up tracked changes, then translate them into generic <code>INSERT</code>/<code>UPDATE</code>/<code>DELETE</code> statements — has no slot for "and if this collides, do this instead" without becoming provider-specific. <code>ON CONFLICT</code> is Postgres syntax; SQL Server's nearest equivalent is a <code>MERGE</code> statement with its own different shape. A LINQ provider that has to run against both doesn't get to assume either one exists.</p>
+<div class="callout"><strong>Frontend-habit trap:</strong> it's tempting to assume "the ORM has a method for everything the database can do" the way a well-stocked npm package usually has a helper for whatever the browser API is missing. EF Core is a translation layer over several different databases' SQL dialects at once — a feature only ships through LINQ when it can be expressed in a way that works (or degrades sanely) across providers. Upsert's database-native shortcut doesn't translate cleanly, so EF Core's official answer is "go around the ORM," not "here's our version of it."</div>
+
+<h2>3 · The workaround actually used in practice: raw SQL, same risk Lesson 35 named</h2>
+<p>When a team genuinely needs the one-round-trip guarantee — not just the convenience — the real fix is dropping to raw SQL from inside EF Core, which keeps Lesson 35's statement completely intact and just hands it to the same <code>DbContext</code>:</p>
+<pre><code><span class="kw">await</span> context.Database.ExecuteSqlInterpolatedAsync(<span class="st">$@"
+    INSERT INTO usernames (account_id, username)
+    VALUES ({accountId}, {username})
+    ON CONFLICT (username) DO NOTHING"</span>);</code></pre>
+<p><code>ExecuteSqlInterpolatedAsync</code> parameterizes the interpolated values automatically (the same injection protection Lesson 29's parameterized-query lesson covered), so this isn't a step backward on safety — it's a step out of LINQ and into the database's own dialect for the one statement LINQ can't express. The trade-off is portability: this exact string only works against Postgres, same as Lesson 35's original statement. A codebase targeting SQL Server would need a <code>MERGE</code> statement instead, hand-written the same way.</p>
+
+<table class="cmp">
+<thead><tr><th></th><th>Postgres <code>ON CONFLICT</code></th><th>EF Core</th></tr></thead>
+<tbody>
+<tr><th>Insert-or-skip in one round trip</th><td>native -- one statement</td><td>no native method -- raw SQL only</td></tr>
+<tr><th>Bulk update of existing rows only</th><td><code>UPDATE ... WHERE</code></td><td><code>ExecuteUpdate</code> -- no insert case</td></tr>
+<tr><th>Portable across database engines</th><td>no -- Postgres syntax</td><td>LINQ yes, raw-SQL workaround no</td></tr>
+</tbody>
+</table>
+
+<div class="interview">
+<p><strong>Q: "Does EF Core have an upsert method?"</strong> A strong answer, out loud: <em>"No -- and that's worth saying plainly rather than reaching for ExecuteUpdate and hoping. ExecuteUpdate and ExecuteDelete, added in EF Core 7, run a SQL UPDATE or DELETE directly against rows a LINQ query matches, skipping the change tracker for efficiency -- but the docs are explicit that insertion still only goes through Add() and SaveChanges(). There's no single call that inserts-or-updates. If I actually need that one-round-trip guarantee, like claiming a unique username under concurrent requests, I'd drop to raw SQL via ExecuteSqlInterpolatedAsync with Postgres's own ON CONFLICT -- parameterized, so no injection risk -- rather than pretend LINQ has an answer it doesn't. The honest fallback inside pure EF Core is Add() wrapped in a try/catch for the unique-constraint DbUpdateException, which is slower and uglier, which is exactly why Lesson 35 avoided that shape in the first place."</em> The signal: knowing the feature doesn't exist instead of guessing, naming the real workaround, and explaining why a LINQ provider can't paper over a database-specific SQL clause.</p>
+</div>
+
+<h2>Scope line</h2>
+<p>This lesson covers <code>ExecuteUpdate</code>/<code>ExecuteDelete</code>'s shape and immediacy (no change tracker, no implicit transaction, takes effect on invocation), the documented absence of a native EF Core upsert, and the two real workarounds (catching <code>DbUpdateException</code> on a unique violation, or raw SQL via <code>ExecuteSqlInterpolatedAsync</code>). It does not cover <code>ExecuteUpdate</code>'s referencing-existing-value overload (<code>SetProperty(b => b.Rating, b => b.Rating + 1)</code>, Lesson 35's own <code>DO UPDATE SET count = count + 1</code> has a C# shape here worth a dedicated look later), its lack of automatic concurrency-token checking (the docs' own manual rows-affected pattern, distinct from Lesson 119's <code>SaveChanges</code>-driven concurrency check), or SQL Server's <code>MERGE</code> statement as that engine's own upsert equivalent.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory, with no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="The EF Core docs state this directly in their own Limitations section: ExecuteUpdate and ExecuteDelete only support updating and deleting existing rows -- insertion still requires DbSet.Add() plus SaveChanges(), so there is no single EF Core call that inserts-or-updates one matched row.">
+    <p class="stem">What does EF Core's documentation say ExecuteUpdate and ExecuteDelete support?</p>
+    <button class="opt" data-ok>only updating and deleting -- insertion still needs Add/SaveChanges</button>
+    <button class="opt">only inserting and deleting -- updates still need Add/SaveChanges</button>
+    <button class="opt">inserting, updating, and deleting, all three combined fully together</button>
+    <button class="opt">only deleting -- both inserting and updating need SaveChanges</button>
+  </div>
+  <div class="q" data-why="ON CONFLICT is Postgres-specific SQL syntax with no equivalent across every database engine EF Core supports -- SQL Server's nearest answer is a differently-shaped MERGE statement -- so a LINQ provider aiming to work across providers has no single translatable method to expose for it.">
+    <p class="stem">Why doesn't EF Core expose a LINQ method equivalent to Postgres's ON CONFLICT?</p>
+    <button class="opt" data-ok>ON CONFLICT is Postgres-specific syntax, not portable across engines</button>
+    <button class="opt">ON CONFLICT is actually deprecated inside Postgres itself now</button>
+    <button class="opt">LINQ simply cannot express any kind of INSERT statement</button>
+    <button class="opt">SaveChanges already runs ON CONFLICT fully silently and automatically</button>
+  </div>
+  <div class="q" data-why="ExecuteSqlInterpolatedAsync hands a raw SQL statement -- including Postgres's own ON CONFLICT clause -- straight to the database through the same DbContext, while still parameterizing interpolated values automatically for injection safety, the one real way to keep the single-round-trip guarantee EF Core's LINQ surface can't express.">
+    <p class="stem">What's the real EF Core workaround for a one-round-trip upsert?</p>
+    <button class="opt" data-ok>raw SQL via ExecuteSqlInterpolatedAsync, still parameterized automatically either way</button>
+    <button class="opt">calling plain ExecuteUpdate twice back to back, nothing else</button>
+    <button class="opt">setting IsRowVersion() on the table's own primary key column</button>
+    <button class="opt">wrapping two separate SaveChanges calls inside one DbTransaction block</button>
+  </div>
+  <div class="q" data-why="Without ON CONFLICT, the fallback inside pure EF Core is the two-step shape Lesson 35 specifically avoided: attempt the Add()-plus-SaveChanges() insert, then catch the DbUpdateException a unique-constraint violation raises, translating it into a domain-specific error -- slower and uglier than one atomic statement, exactly why Lesson 35 preferred ON CONFLICT over error-catching in Postgres too.">
+    <p class="stem">Inside pure EF Core with no raw SQL, how is a unique-username collision handled?</p>
+    <button class="opt" data-ok>catching the DbUpdateException that a unique violation raises there</button>
+    <button class="opt">ExecuteDelete quietly removes the older conflicting row beforehand instead</button>
+    <button class="opt">EF Core silently renames the new row's username field</button>
+    <button class="opt">the change tracker quietly merges the two rows together</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> <a href="https://learn.microsoft.com/en-us/ef/core/saving/execute-insert-update-delete">Microsoft Learn: ExecuteUpdate and ExecuteDelete — EF Core</a> — confirmed live via <code>WebFetch</code> before writing. Source for the <code>ExecuteUpdate</code>/<code>ExecuteDelete</code> examples and generated SQL, the change-tracker-bypass and no-implicit-transaction behavior, the rows-affected-based manual concurrency pattern, and the "Limitations" section's explicit statement that insertion is not supported by these methods. Lesson 35's own PostgreSQL Manual <code>ON CONFLICT</code> source still covers that statement itself in full and is not re-derived here.</p>
+
+<p class="next">All new terms are in the <a href="../reference/glossary.html">glossary</a> — click any dotted term for a popup (English first, tiếng Việt second). <strong>Anything unclear? Ask your teacher</strong> — the agent that made this lesson. Ask in Vietnamese anytime; "tại sao" questions especially. Nếu chỗ nào chưa rõ, cứ hỏi lại bằng tiếng Việt cũng được.<br><br>
+<em>Next lesson:</em> open. Still no <code>lesson_completed</code>/quiz-outcome record exists for any lesson after 149 rounds — the honest next step remains a completion signal or a user-named track. With this pick, Lesson 35's upsert gap is now addressed (as a documented absence, not a false port) alongside the earlier "now in C# too" series (Lessons 119, 141–144). HATEOAS (Lesson 97), checked twice already (Lessons 141, 142) and rejected both times on a thin-C#-angle basis, remains worth retiring as a standing candidate unless picked deliberately as a cold-start C# feature. Go's <code>select</code>-statement arbitration rules and Lesson 49's dead-letter queues remain deferred, unchanged by this round since no fresh grep sweep was run on them; this lesson's own deferred angles (the <code>SetProperty</code> self-referencing overload, manual rows-affected concurrency checks, SQL Server's <code>MERGE</code>) are fresh candidates for next round.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

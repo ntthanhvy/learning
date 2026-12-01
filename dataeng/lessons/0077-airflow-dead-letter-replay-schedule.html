@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 77 · Scheduling Day 62's dead-letter replay: the second DAG slot that finally exists</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">Data Pipelines · Day 77 · ~20 min · 1 Dec 2026</p>
+<h1>Scheduling Day 62's dead-letter replay: the second DAG slot that finally exists</h1>
+<p class="byline">Today's tangible win: a new standalone DAG, <code>dags/dead_letter_replay.py</code>, that runs Day 62's <code>scripts/replay_dead_letters.py</code> every hour on its own — closing the exact gap Day 62's own closing note named and left open ("if a second DAG slot or a real trigger for it ever makes sense"), now that Days 69/71/73/75 built and kept maintaining a second DAG, <code>city_sla_check</code>, proving that precondition was never actually impossible, just not yet true at the time.</p>
+
+<div class="callout"><strong>Before today — confirm Day 62's replay script and Day 41's table both actually exist:</strong> today wires an existing script into Airflow; it doesn't rewrite the script itself.
+<pre><code>docker compose exec -T postgres psql -U fdp -d fdp -c "\d raw.dead_letter_events"
+grep -n "def main" scripts/replay_dead_letters.py</code></pre>
+Expected: the table description from Day 41 (<code>id</code>, <code>topic</code>, <code>kafka_partition</code>, <code>kafka_offset</code>, <code>raw_value</code>, <code>error</code>, <code>failed_at</code>), and a line reading <code>def main():</code>. If either is missing, finish Day 41 and Day 62 first — today assumes both already work on their own from a terminal.</div>
+
+<h2>1 · The gap Day 62 named, and the precondition that changed since</h2>
+<p>Day 62 built <code>scripts/replay_dead_letters.py</code> as a script a human runs by hand, and said so plainly on the way out: scheduling it was "the most concrete remaining idea this round is aware of, <em>if a second DAG slot or a real trigger for it ever makes sense</em>." At the time, this project's only DAG was <code>food_delivery_pipeline</code>, and bolting an unrelated maintenance task onto the DAG that loads raw data and builds the warehouse would have mixed two jobs with nothing to do with each other into one schedule. That precondition is no longer true. Day 69 built a second, genuinely independent DAG, <code>dags/city_sla_check.py</code>, and Days 71, 73 and 75 kept extending it — so a second DAG slot existing and being worth using is now a proven pattern in this exact project, not a hypothetical.</p>
+<p>The replay script itself needs nothing new today. Day 62 already made it safe to run on a schedule unattended: a fixable row replays and leaves the table; a permanently broken row gets its error refreshed and stays; running it again with nothing left to fix does nothing. Today's work is entirely the orchestration wrapper around an already-finished, already-idempotent script — the same shape Day 37's <code>check_consumer_lag.py</code> had before Day 64 gave it a DAG task, and the same shape Day 20's <code>raw_row_count_check.py</code> had before it got one of its own.</p>
+
+<h2>2 · Why hourly, and why a third DAG instead of folding it into <code>city_sla_check</code></h2>
+<p>Two small design choices worth defending out loud, the same way Day 7 defended <code>retries</code>/<code>catchup</code>/<code>BashOperator</code> and Day 54 defended <code>max_active_runs</code>:</p>
+<table class="gloss">
+<tr><th>Choice</th><th>Why</th></tr>
+<tr><td>A third DAG, not a new task inside <code>city_sla_check</code></td><td><code>city_sla_check</code> exists to answer one question — is today's delivery SLA being met per city — and runs <code>@daily</code>. Dead-letter replay answers an unrelated question (did anything quarantined become fixable) on an unrelated cadence. Folding them together would make one DAG's failure page mean two different things, the same reasoning Day 41's own scope line used to keep the dead-letter table itself out of a second Kafka topic: don't merge two jobs just because a slot is open.</td></tr>
+<tr><td><code>schedule="@hourly"</code>, not <code>@daily</code></td><td>A dead-lettered row sitting in quarantine for up to 24 hours before anything re-attempts it is a long time for a transient failure (Day 62's own example: Postgres briefly unreachable) to go unresolved. Hourly keeps that window short without inventing a new mechanism — <code>@hourly</code> is the same cron-alias vocabulary <code>@daily</code> already used since Day 7, just a different preset.</td></tr>
+</table>
+
+<h2>3 · Build: <code>dags/dead_letter_replay.py</code></h2>
+<p>In your <code>food-delivery-pipeline</code> repo, add a new file, independent of both existing DAGs — same <code>BashOperator</code> shape Day 7's own <code>food_delivery_pipeline.py</code> used for running an existing script as a subprocess, not a new mechanism:</p>
+<pre><code><span class="kw">from</span> __future__ <span class="kw">import</span> annotations
+
+<span class="kw">from</span> datetime <span class="kw">import</span> datetime, timedelta
+<span class="kw">from</span> pathlib <span class="kw">import</span> Path
+
+<span class="kw">from</span> airflow.sdk <span class="kw">import</span> DAG
+<span class="kw">from</span> airflow.providers.standard.operators.bash <span class="kw">import</span> BashOperator
+
+REPO_DIR = Path(<span class="str">"/opt/food-delivery-pipeline"</span>)   <span class="cm"># same convention as dags/food_delivery_pipeline.py</span>
+
+<span class="kw">with</span> DAG(
+    dag_id=<span class="str">"dead_letter_replay"</span>,
+    description=<span class="str">"Re-attempt every row currently in raw.dead_letter_events"</span>,
+    schedule=<span class="str">"@hourly"</span>,
+    start_date=datetime(<span class="kw">2026</span>, <span class="kw">12</span>, <span class="kw">1</span>),
+    catchup=<span class="kw">False</span>,
+    max_active_runs=<span class="kw">1</span>,
+    default_args={<span class="str">"retries"</span>: <span class="kw">1</span>, <span class="str">"retry_delay"</span>: timedelta(minutes=<span class="kw">5</span>)},
+    tags=[<span class="str">"food-delivery-pipeline"</span>],
+) <span class="kw">as</span> dag:
+
+    replay_dead_letters = BashOperator(
+        task_id=<span class="str">"replay_dead_letters"</span>,
+        bash_command=(
+            <span class="str">f"cd {REPO_DIR} &amp;&amp; "</span>
+            <span class="str">"uv run --with 'psycopg[binary]' python3 scripts/replay_dead_letters.py"</span>
+        ),
+    )</code></pre>
+<p>Three settings reused on purpose, not reinvented: <code>catchup=False</code> (Day 7's reasoning applies unchanged — there is no backlog of missed hours worth re-running blindly), <code>max_active_runs=1</code> (Day 54's reasoning applies unchanged — two replay runs racing each other against the same rows would double-process nothing unsafely thanks to Day 6's <code>ON CONFLICT</code>, but would still waste a run attempting rows the other run already cleared), and one <code>retries</code> for the same transient-failure reason Day 7 named for the real pipeline. <code>replay_dead_letters.py</code>'s own exit code is what <code>BashOperator</code> actually watches: Day 62's script has no explicit <code>sys.exit()</code> call today, so it always exits 0 whether rows replayed or not — worth naming honestly as today's one real limitation, not glossed over: this task currently can't distinguish "ran cleanly, nothing to do" from "ran cleanly, fixed three rows" without reading its printed <code>REPLAYED=</code>/<code>STILL_DEAD=</code> line in the task log, since neither outcome is a failure.</p>
+
+<h2>4 · Verify</h2>
+<pre><code>AIRFLOW_HOME="$(pwd)/airflow_home" uv run --with "apache-airflow==3.3.1" airflow dags list-import-errors
+AIRFLOW_HOME="$(pwd)/airflow_home" uv run --with "apache-airflow==3.3.1" python3 -c "
+from airflow.models import DagBag
+bag = DagBag(dag_folder='dags')
+dag = bag.dags['dead_letter_replay']
+print('dag_ids:', sorted(bag.dags.keys()))
+print('cron expression:', dag.timetable.expression)
+print('catchup:', dag.catchup)
+print('max_active_runs:', dag.max_active_runs)
+print('tasks:', [t.task_id for t in dag.tasks])
+"</code></pre>
+<p>Expected — all three DAGs present at once, confirming today's new file coexists with both existing ones rather than replacing or shadowing either. <code>schedule="@hourly"</code> resolves to a real <code>CronTriggerTimetable</code> whose own <code>.expression</code> is the plain cron string, not a human-readable label — confirmed live this round, worth knowing before expecting a <code>.summary</code>-style attribute that this pinned version's timetable object doesn't have:</p>
+<pre><code>dag_ids: ['city_sla_check', 'dead_letter_replay', 'food_delivery_pipeline']
+cron expression: 0 * * * *
+catchup: False
+max_active_runs: 1
+tasks: ['replay_dead_letters']</code></pre>
+<p>Commit <code>dags/dead_letter_replay.py</code>.</p>
+
+<div class="interview">
+<p><strong>Q: "You built a dead-letter table and a replay script for it. How does that actually get run in production, and why not just add it to your existing pipeline DAG?"</strong> A strong answer, out loud: <em>"The replay script itself was already safe to run on a schedule the day I wrote it — it reuses the same idempotent insert the original consumer uses, so running it twice in a row, or on an hourly cron, never creates a duplicate and never does anything harmful when there's nothing left to fix. What it didn't have was an actual scheduler calling it. I gave it its own DAG, separate from the one that loads raw data and builds the warehouse, because those are two unrelated jobs on two different cadences — one runs daily because that's how often new raw data lands, the other runs hourly because I don't want a transient failure sitting quarantined for most of a day before anything re-attempts it. Folding a maintenance task into an unrelated DAG just because a slot happened to be open would make that DAG's own failure page ambiguous about which job actually broke."</em> The signal: treating "already idempotent" and "actually scheduled" as two separate problems solved on two separate days, and defending a new DAG by what the task is actually for, not just because one more slot was available.</p>
+</div>
+
+<h2>Scope line</h2>
+<p>This lesson covers wrapping Day 62's existing, already-idempotent <code>replay_dead_letters.py</code> in a new, standalone, hourly <code>BashOperator</code> DAG — no change to the script itself, to Day 41's dead-letter table, or to either existing DAG. It does not cover alerting on a growing <code>dead_letter_events</code> count (Day 46 already built that exact alerting shape for a different signal; wiring it to this table is a direct transfer, not new mechanism, and not today's build), making <code>replay_dead_letters.py</code> exit non-zero on a still-broken row so a failed replay surfaces as a failed task instead of a quietly successful one (a real, concrete, one-line follow-up named honestly in Section 3 rather than built), or Cosmos-style per-row task granularity (this task replays the whole table in one subprocess, the same coarse-grained choice Day 7 made for <code>dbt_build</code>, not a per-row Airflow task each). No pandas, no Python-language teaching, no API/idempotency re-derivation beyond the one-line callback to Day 6's own mechanism above — grepped the finished lesson for all three and found none.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory — no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="Day 62's own closing note said scheduling the replay script made sense only once a second DAG slot genuinely existed. At the time this project had only food_delivery_pipeline, so adding an unrelated maintenance task there would have mixed two unrelated jobs into one schedule. Days 69/71/73/75 then built and kept extending a real second DAG, city_sla_check, proving a second DAG slot was workable in this exact project -- which is the precondition today's new third DAG relies on.">
+    <p class="stem">Why did Day 62 leave scheduling the replay script undone instead of just adding it to the existing DAG?</p>
+    <button class="opt" data-ok>no second DAG slot existed yet to hold it cleanly</button>
+    <button class="opt">Airflow 3.3.1 technically forbids a DAG from running two tasks</button>
+    <button class="opt">the replay script itself was not written until this round</button>
+  </div>
+  <div class="q" data-why="Today's dead_letter_replay DAG reuses city_sla_check's own precedent (a second DAG existing and being worth using) but intentionally does not become a third task inside that DAG. city_sla_check answers one specific question on one cadence (today's per-city SLA); dead-letter replay answers an unrelated question on a different cadence (hourly, versus daily). Folding unrelated jobs into one DAG just because a slot is open would make that DAG's own failure page ambiguous about which job actually broke.">
+    <p class="stem">Why does today's replay task get its own third DAG rather than becoming a new task inside <code>city_sla_check</code>?</p>
+    <button class="opt" data-ok>the two jobs answer unrelated questions on two different schedules</button>
+    <button class="opt">Airflow only permits exactly one BashOperator per whole DAG file</button>
+    <button class="opt">city_sla_check already runs completely out of its free task slots</button>
+  </div>
+  <div class="q" data-why="replay_dead_letters.py, as Day 62 wrote it, prints REPLAYED=.../STILL_DEAD=... but never calls sys.exit() with a nonzero code on a still-broken row -- it always exits 0 as long as the process itself doesn't crash. BashOperator watches exactly that exit code to decide success or failure, so today's task reports success every hour regardless of whether anything was actually replayed, fixed, or left stuck, unless a human reads the printed counts in the task log.">
+    <p class="stem">What does today's new <code>BashOperator</code> task actually fail to distinguish, as built?</p>
+    <button class="opt" data-ok>a run that fixed nothing from one that fixed several rows today</button>
+    <button class="opt">a daily schedule from an hourly one, at the whole Airflow level</button>
+    <button class="opt">Day 41's own dead-letter table from Day 62's own replay script file</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> Airflow's own <a href="https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/tasks.html">Tasks</a> doc, already this course's Day 35 citation, is the primary source again today for exactly the setting this lesson leans on: <code>BashOperator</code>'s success/failure determination from its subprocess's own exit code, unchanged since Day 7. The <a href="https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html">Best Practices</a> doc (Day 7's own citation) is the source for <code>catchup=False</code> applying the same way to a maintenance DAG as to a data-loading one: neither has a real backlog of missed intervals worth blindly re-running.</p>
+
+<p class="next">New terms today are added to the <a href="../reference/glossary.html">glossary</a> under Day 77.<br>
+<strong>Next up:</strong> this round closed Day 62's own named follow-up (a second DAG slot for the replay script) now that the precondition it was waiting on — a genuine second DAG existing in this project — was met by Days 69/71/73/75. Left open and named again today: making <code>replay_dead_letters.py</code> exit non-zero on a still-broken row, and wiring Day 46's existing dead-letter alert-threshold shape to this table specifically. Day 73's <code>map_index_template</code>-from-return-value follow-up and Day 70's dbt composite-key constraint (still blocked — no table in this project has a genuine composite natural key) both remain open too. The <code>airflow db migrate</code>/<code>airflow dags test</code> approval-gate block remains the standing, unresolved environment limitation (now forty-three rounds, 35-77) — still worth a human granting it once. With today's round, Kafka-adjacent work (the dead-letter thread, Days 41/62) and Airflow both got attention in one lesson; a future round's gap-scan should weigh a fresh dbt pick next, or whichever named follow-up or learner signal turns up first, rather than assuming any one of the three by default.<br><br>
+💬 Anything unclear — why a third DAG beats folding this into an existing one, or where the exit-code gap in Section 3 should actually be fixed? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

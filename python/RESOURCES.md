@@ -123,6 +123,8 @@ authors for *why*. Cite inline; each lesson recommends exactly one primary sourc
   Use for: Day 122 — `hexlify()`/`unhexlify()` for converting bytes to/from a hex-digit string (the function `bytes.hex()` calls underneath), `binascii.Error` as the real `ValueError` subclass raised on malformed hex input, and `crc32()` as a fast, chunked, non-cryptographic checksum distinct from Day 59's `hashlib` digests.
 - [Docs: `os.stat_result`](https://docs.python.org/3/library/os.html#os.stat_result) · [`stat`](https://docs.python.org/3/library/stat.html)
   Use for: Day 124 — `Path.stat()`/`os.stat()` for a file's size (`st_size`) and last-modified time (`st_mtime`, seconds since the Unix epoch) in one call, `stat.filemode()`/`S_ISREG()`/`S_ISDIR()` for decoding the packed `st_mode` integer, and `Path.chmod()` for setting permission bits.
+- [Docs: `filecmp`](https://docs.python.org/3/library/filecmp.html)
+  Use for: Day 125 — `filecmp.cmp()`'s `shallow` parameter, the default `shallow=True`'s stat-signature-only coincidental-match trap, `filecmp.dircmp` for sorting a directory-tree comparison into `left_only`/`right_only`/`same_files`/`diff_files`, and `filecmp.cmpfiles()` for checking one explicit list of shared filenames.
 - [PEP 8 — Style Guide for Python Code](https://peps.python.org/pep-0008/)
   Use for: naming and layout conventions, so written code looks like the ecosystem's.
 

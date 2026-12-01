@@ -13274,3 +13274,125 @@ snippet to build-check, same as Lesson 147's non-code sections.
 `git status --short backend/` confirmed the diff is scoped to exactly
 `nav.js`, `glossary.html`, this entry, and the new lesson file; scratch
 dir `.scratch-backend-148/` deleted before finishing.
+
+## 2026-12-01 — Lesson 149: Upsert, now in C# too (and the gap that stays open)
+
+Headless run. Idempotency confirmed first: no `lessons/0149-*.html` file
+on disk, and `nav.js`'s last entry was still `n: 148, date:
+"2026-11-30"` with no `n: 149` anywhere — safe to proceed. Read
+`MISSION.md` (unmodified), `RESOURCES.md`, all three `learning-records/`
+files (still none newer than Lesson 3), and the tail of `NOTES.md`
+(Lessons 144–148) for conventions. No `lesson_completed`/quiz/kata/review
+signal for backend newer than what NOTES.md already reflects, so this
+round paced as a normal sequential step from its own "deferred
+candidates" list, same as every recent round — no DB read attempted.
+
+Topic picked from Lesson 148's own closing note's standing-candidate
+list: Lesson 35's upsert (`INSERT ... ON CONFLICT`) was named, alongside
+HATEOAS, Go's `select` arbitration, and dead-letter queues, as deferred.
+A `grep` across `backend/lessons/` confirmed Lesson 35's upsert never
+got the "now in C# too" treatment every other Go-only mechanism from
+that stretch (rate limiting, optimistic locking, multi-tenancy, split
+queries) already received — genuinely uncovered. Before committing to a
+direct port, fetched EF Core's own `ExecuteUpdate`/`ExecuteDelete` page
+to check whether a real equivalent exists; it does not, by the docs'
+own admission, which reframed the lesson from "here's the C# version"
+to "here's why there isn't one, and what to do instead" — a more
+honest lesson than a forced port would have been. Did not re-check
+HATEOAS/`select`/dead-letter-queues via a fresh grep this round since
+the upsert pick was the clear, direct, named continuation; carried their
+status forward unchanged from Lesson 148's own notes.
+
+Verification: one `WebFetch` against `learn.microsoft.com/en-us/ef/
+core/saving/execute-insert-update-delete` confirmed, verbatim: the
+`ExecuteDeleteAsync`/`ExecuteUpdateAsync` examples and their generated
+SQL; the "executes very efficiently ... without loading any data ...
+or involving EF's change tracker" wording; the no-implicit-transaction
+and change-tracker-bypass behavior (including the worked example where
+a tracked entity's in-memory value is overwritten/ignored by a later
+`SaveChanges()` after an `ExecuteUpdate` already changed the same row
+in the database); the rows-affected-based manual concurrency-check
+pattern; and — the key fact driving this lesson's whole angle — the
+"Limitations" section's verbatim statement: "Only updating and deleting
+is currently supported; insertion must be done via `DbSet<TEntity>.Add`
+and `SaveChanges()`." Confirmed via the same fetch that EF Core has no
+named upsert method anywhere on that page. The lesson's three C#
+snippets (traditional-vs-`ExecuteUpdate` comparison, the `try`/`catch`
+`DbUpdateException` fallback, and `ExecuteSqlInterpolatedAsync` with
+Postgres's own `ON CONFLICT`) are direct adaptations of the docs' own
+examples plus Lesson 35's own Go-side statement, not novel logic — not
+compiled in a `dotnet` scratch project this round; `which dotnet`/`which
+go` confirmed both toolchains exist in PATH here, but neither was
+invoked since every round since Lesson 103 has hit an interactive-
+approval gate on `dotnet`/`go` tooling with no user present to grant
+it — same judgment call as Lessons 143–148, verified instead by careful
+reading against the freshly fetched primary source.
+
+Quiz word counts needed several rewrite-and-recount passes to converge,
+via a throwaway `node` scratch script (`/tmp/.scratch-backend-149/
+quizcheck.js`, deleted after): first mechanical count read Q1 9/9/8/9,
+Q2 9/9/10/7, Q3 6/10/9/8, Q4 9/7/10/10 — none uniform. Converged after
+five passes to exactly 9/9/9/9 on all four questions; exactly one
+`data-ok` and four options per question confirmed the same way. Other
+checks via a second scratch script (`/tmp/.scratch-backend-149/
+check.js`, deleted after): tag balance clean on div/p/code/pre/h1/h2/
+em/strong/a/table/tr/td/th/thead/tbody/dfn/button/script (div 7/7, p
+17/17, code 40/40, pre 3/3, h1 1/1, h2 6/6, em 2/2, strong 4/4, a 2/2,
+table/tr/td/th/thead/tbody 1/1/4/4/6/6/6/6/1/1/1/1, dfn 1/1, button
+16/16, script 3/3); the lesson's one `dfn` term (`ExecuteUpdate`)
+carries both `data-en=`/`data-vn=`; zero unescaped `&`; all three
+`<pre><code>` blocks brace/paren/bracket-balanced after stripping tags
+and unescaping entities; one `<!DOCTYPE html>`/`<html>`/`</html>`;
+three script tags in gloss/quiz/nav order; `node --check` clean on
+`nav.js` (both before and after its edit), `gloss.js`, `quiz.js`.
+
+Registered Lesson 149 in `nav.js` (date 2026-12-01, today's actual
+generation date) right after `n: 148`; a count of `{ n: ` entries
+confirmed exactly 149 total after the edit. Added one row to
+`glossary.html` — `ExecuteUpdate` — a duplicate-term grep confirmed no
+prior collision before adding, and a `<tr>` count (438 before, 439
+after) confirmed exactly one row added. No new `RESOURCES.md` line —
+the cited page is a new `learn.microsoft.com` doc not yet listed there,
+but following every recent EF-Core round's precedent it's cited inline
+in the lesson's own "Go deeper" section instead. No new
+`learning-records/` file — the topic came from Lesson 148's own
+standing-candidate note, not a new observation about the learner;
+`learning-records/` still has no entry newer than Lesson 3.
+
+DB: `bin/record-progress backend lesson_generated --day 149 --lesson
+0149-upsert-efcore-executeupdate.html --detail '{"by":"claude-sonnet-5"}'`
+invoked directly from the repo root per the standing instruction to
+avoid any `psql "$LEARNING_DB_URL"` pattern — succeeded on the first
+try: `recorded: backend/lesson_generated day=149
+lesson=0149-upsert-efcore-executeupdate.html`.
+
+`git status --short backend/` confirmed the round's diff is scoped to
+exactly `backend/assets/nav.js`, `backend/reference/glossary.html`,
+this `backend/NOTES.md` entry, and the new `backend/lessons/0149-
+upsert-efcore-executeupdate.html`. Attempted to delete the scratch
+directory `/tmp/.scratch-backend-149/` before finishing but this
+sandbox blocked the `rm` (restricted to the session's allowed working
+directories, which excludes `/tmp` paths outside them) — left in place;
+it holds only two throwaway `node` verification scripts with no
+sensitive content and sits outside `backend/`, so it has no effect on
+this round's `git status` scope above.
+
+Candidates spotted but not picked this round, still worth checking
+fresh next time: `ExecuteUpdate`'s self-referencing `SetProperty`
+overload (`SetProperty(b => b.Rating, b => b.Rating + 1)`), a direct C#
+shape for Lesson 35's own `DO UPDATE SET count = count + 1` increment
+case, named in this round's own fetched page but not demonstrated here;
+the manual rows-affected concurrency-check pattern the same page shows
+(`ExecuteUpdate` returning the count of rows changed, used to detect a
+lost race by hand since `ExecuteUpdate` bypasses `SaveChanges`'s
+automatic concurrency-token check from Lesson 119); SQL Server's
+`MERGE` statement as that engine's own upsert equivalent, named but not
+shown. HATEOAS (Lesson 97), checked twice already (Lessons 141, 142)
+and rejected both times on a thin-C#-angle basis, remains worth
+retiring as a standing candidate unless picked deliberately as a
+cold-start C# feature. Go's `select`-statement arbitration rules and
+Lesson 49's dead-letter queues remain deferred for the same reasons
+prior rounds have recorded, unchanged by this round since no fresh grep
+sweep was run on them; FluentValidation and Polly/.NET resilience
+libraries remain deliberately out of scope per MISSION.md's "concepts
+first" rule.

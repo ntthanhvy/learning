@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 125 · filecmp: comparing files and whole directories</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">Python Intensive · Lesson 125 · ~20 min · 1 Dec 2026</p>
+<h1><code>filecmp</code>: comparing files and whole directories</h1>
+<p class="byline">Day 124's <code>.stat()</code> answers "what does the filesystem know about this one file." A different, just as common question is "are these <em>two</em> files — or two whole directory trees — actually the same." <code>filecmp</code> answers that directly, and its fast default comes with a real, falsifiable trap worth knowing before trusting it.</p>
+
+<div class="callout"><strong>Why today, specifically:</strong> a fresh case-insensitive grep across every lesson, practice file, <code>reference/glossary.html</code>, and <code>RESOURCES.md</code> confirmed <code>filecmp</code> has zero hits anywhere in the course — it was first named as a genuine zero-hit candidate back on Day 114 (2026-11-20) and never picked since. It connects directly to three already-taught lessons rather than standing alone: Day 124's <code>.stat()</code> (the shallow signature it compares by default), Day 59's <code>hashlib</code> (the content-based alternative when a signature match isn't trustworthy enough), and Day 62's <code>shutil</code> (copying whole directory trees, where confirming the copy actually matches the original is the natural next question). <code>calendar</code> and <code>socket</code> remain the two longest-standing ruled-out candidates (thin content and scope-depth respectively).</div>
+
+<h2>1 · <code>filecmp.cmp()</code>: comparing two files</h2>
+<p><code>filecmp.cmp(f1, f2)</code> answers one yes/no question — are these two files the same:</p>
+<pre><code><span class="kw">import</span> filecmp
+<span class="kw">from</span> pathlib <span class="kw">import</span> Path
+
+a = Path(<span class="str">"a.txt"</span>); a.write_text(<span class="str">"hello world\n"</span>)
+b = Path(<span class="str">"b.txt"</span>); b.write_text(<span class="str">"hello world\n"</span>)
+c = Path(<span class="str">"c.txt"</span>); c.write_text(<span class="str">"goodbye\n"</span>)
+
+<span class="kw">print</span>(filecmp.cmp(a, b))   <span class="cm"># confirmed live: True</span>
+<span class="kw">print</span>(filecmp.cmp(a, c))   <span class="cm"># confirmed live: False</span></code></pre>
+<p><dfn data-en="filecmp.cmp(f1, f2, shallow=True) reports whether two files are the same -- confirmed live, True for byte-identical content, False otherwise. By default (shallow=True) it never reads either file's actual bytes; it only compares each file's stat signature (type, size, mtime) from Day 124's os.stat()" data-vn="giữ nguyên &quot;filecmp.cmp()&quot; — báo 2 file có giống nhau không; xác nhận trực tiếp True nếu nội dung giống byte-for-byte, False nếu khác. Mặc định (shallow=True) KHÔNG đọc nội dung thật của file nào cả, chỉ so sánh stat signature (loại, size, mtime) từ os.stat() (Day 124)"><code>filecmp.cmp()</code></dfn> looks like a content comparison, and in the example above it happens to agree with one — but by default it never opens either file to check.</p>
+
+<h2>2 · The default is a trap: <code>shallow=True</code> trusts <code>.stat()</code>, not the bytes</h2>
+<p>By default, <code>filecmp.cmp()</code> compares only each file's Day 124 stat signature — type, size, and <code>st_mtime</code> — never the actual content. Two different files that happen to share a size and an exact modification time will be reported identical:</p>
+<pre><code><span class="kw">import</span> os, filecmp
+
+a = Path(<span class="str">"a.txt"</span>); a.write_text(<span class="str">"aaaa"</span>)
+b = Path(<span class="str">"b.txt"</span>); b.write_text(<span class="str">"bbbb"</span>)   <span class="cm"># different content, same size (4 bytes)</span>
+
+same_mtime = a.stat().st_mtime
+os.utime(b, (same_mtime, same_mtime))   <span class="cm"># force b's mtime to match a's exactly</span>
+
+<span class="kw">print</span>(filecmp.cmp(a, b))                 <span class="cm"># confirmed live: True  -- wrong!</span>
+<span class="kw">print</span>(filecmp.cmp(a, b, shallow=<span class="builtin">False</span>))   <span class="cm"># confirmed live: False -- correct</span></code></pre>
+<p><dfn data-en="shallow=True (the default) can report two files with genuinely different content as 'the same' whenever they coincidentally share an identical stat signature (same size and same st_mtime) -- confirmed live with two 4-byte files holding different text, forced to the same mtime with os.utime(). shallow=False always reads and compares the real bytes of both files, trading speed for correctness" data-vn="giữ nguyên &quot;shallow=True&quot; (mặc định) — có thể báo 2 file nội dung THẬT SỰ khác nhau là 'giống nhau' nếu chúng vô tình cùng stat signature (cùng size và cùng st_mtime); xác nhận trực tiếp với 2 file 4 byte nội dung khác nhau, ép cùng mtime bằng os.utime(). shallow=False luôn đọc và so sánh byte thật của cả 2 file, đổi tốc độ lấy độ chính xác"><code>shallow=True</code></dfn> exists for speed — re-scanning a huge tree's contents on every run is expensive, and a stat signature is usually enough. But "usually enough" is not "always correct": a build script that just touched every output file's timestamp without changing its content is exactly the case this default was built to shortcut, and exactly the case where the shortcut is right. A genuine content question — "did this file's bytes actually change" — needs <code>shallow=False</code>, or a content hash via Day 59's <code>hashlib</code>.</p>
+
+<h2>3 · Comparing two whole directories: <code>filecmp.dircmp</code></h2>
+<p><code>filecmp.dircmp(dir1, dir2)</code> runs the same comparison across every file two directories have in common, and sorts the results into named buckets:</p>
+<pre><code>dc = filecmp.dircmp(<span class="str">"dir1"</span>, <span class="str">"dir2"</span>)
+<span class="kw">print</span>(dc.left_only)    <span class="cm"># confirmed live: ['only_in_1.txt']</span>
+<span class="kw">print</span>(dc.right_only)   <span class="cm"># confirmed live: ['only_in_2.txt']</span>
+<span class="kw">print</span>(dc.same_files)   <span class="cm"># confirmed live: ['same.txt']</span>
+<span class="kw">print</span>(dc.diff_files)   <span class="cm"># confirmed live: ['diff.txt']</span>
+
+dc.report()   <span class="cm"># confirmed live: prints a labeled summary of all four lists</span></code></pre>
+<p><dfn data-en="filecmp.dircmp(dir1, dir2) compares every file two directories have in common and sorts filenames into left_only/right_only (present in only one side) and, for names present in both, same_files/diff_files (same shallow signature or not) -- confirmed live across a 5-file fixture. .report() prints a human-readable summary of exactly those four lists" data-vn="giữ nguyên &quot;dircmp&quot; — so sánh mọi file 2 directory có chung, chia filename vào left_only/right_only (chỉ có ở 1 bên) và, với tên có ở cả 2 bên, same_files/diff_files (cùng shallow signature hay không); xác nhận trực tiếp trên fixture 5 file. .report() in ra bản tóm tắt dễ đọc đúng 4 list đó"><code>dircmp</code></dfn>'s <code>same_files</code>/<code>diff_files</code> split uses the exact same <code>shallow=True</code> signature comparison as section 2 by default — the same coincidental-match trap applies, now across every file in the tree at once, not just one pair.</p>
+<p>This is the direct payoff for Day 62's <code>shutil.copytree()</code>: after copying a directory tree, <code>filecmp.dircmp(source, copy)</code> with empty <code>left_only</code>/<code>right_only</code>/<code>diff_files</code> lists is a quick, concrete confirmation that the copy actually matches, rather than assuming <code>copytree()</code> succeeded just because it didn't raise.</p>
+
+<h2>4 · Checking a specific list of names: <code>filecmp.cmpfiles()</code></h2>
+<p>Sometimes the question isn't "compare everything in both trees" but "do these particular shared filenames match" — <code>cmpfiles()</code> takes an explicit list instead of scanning:</p>
+<pre><code>match, mismatch, errors = filecmp.cmpfiles(
+    <span class="str">"dir1"</span>, <span class="str">"dir2"</span>, [<span class="str">"same.txt"</span>, <span class="str">"diff.txt"</span>, <span class="str">"nope.txt"</span>]
+)
+<span class="kw">print</span>(match)      <span class="cm"># confirmed live: ['same.txt']</span>
+<span class="kw">print</span>(mismatch)   <span class="cm"># confirmed live: ['diff.txt']</span>
+<span class="kw">print</span>(errors)     <span class="cm"># confirmed live: ['nope.txt']  -- missing from one or both sides</span></code></pre>
+<p><dfn data-en="filecmp.cmpfiles(dir1, dir2, names) compares only the explicit filenames given in names (not every file in either directory) and returns a 3-tuple (match, mismatch, errors) -- confirmed live, a name missing from one or both directories lands in errors rather than raising, same ask-forgiveness-friendly shape as Day 124's .stat() on a missing path" data-vn="giữ nguyên &quot;cmpfiles&quot; — chỉ so sánh đúng những filename liệt kê trong names (không quét hết mọi file trong directory), trả về tuple 3 phần (match, mismatch, errors); xác nhận trực tiếp: tên bị thiếu ở 1 hoặc cả 2 bên rơi vào errors thay vì raise, giống dạng thân thiện với exception như .stat() trên path không tồn tại (Day 124)"><code>filecmp.cmpfiles()</code></dfn> is the right tool when the set of names to check is already known — a deploy script confirming a fixed list of config files matches between staging and production, say — rather than discovering every difference in two entire trees.</p>
+
+<div class="callout"><strong>Where pandas/NumPy go from here:</strong> neither library has any notion of comparing files on disk — <code>pd.read_csv()</code> reads a file's contents into a DataFrame; it has no opinion about whether that file is identical to some other file. Confirming two input files (or two directory trees of files) are the same before or after a pipeline run is exactly the kind of plain-filesystem check that happens one level below any pandas call, never inside one. Not covered further here, per <code>MISSION.md</code>.</div>
+
+<h2>Try it — self-checking practice (~20 min)</h2>
+<p>Open <code>practice/125_filecmp_comparing_files.py</code>, follow the TODOs, and re-run until every check prints ✓:</p>
+<pre><code>cd ~/learning/python &amp;&amp; uv run python3 practice/125_filecmp_comparing_files.py</code></pre>
+<p>Standard library only — no <code>--with</code> flag needed. Exercises: comparing two files with <code>filecmp.cmp()</code>, catching the <code>shallow=True</code> coincidental-match trap directly, and sorting a small two-directory fixture into <code>same_files</code>/<code>diff_files</code> with <code>filecmp.dircmp</code>.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory — no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="filecmp.cmp()'s default, shallow=True, never reads either file's actual bytes -- confirmed live, it only compares each file's stat signature (type, size, st_mtime) from Day 124's os.stat(). Only shallow=False reads and compares the real content.">
+    <p class="stem">What does <code>filecmp.cmp(a, b)</code> actually compare by default, confirmed live?</p>
+    <button class="opt" data-ok>each file's stat signature only, never the real file content</button>
+    <button class="opt">every byte of both files, read fully into memory first</button>
+    <button class="opt">only the two filenames themselves, never any real file property</button>
+  </div>
+  <div class="q" data-why="Confirmed live: two files holding different text (aaaa vs bbbb) but forced to the same size and the same st_mtime via os.utime() were reported identical under shallow=True, and correctly different under shallow=False. A coincidental stat-signature match is enough to fool the default.">
+    <p class="stem">Two files hold different text but share the same size and an identical forced <code>st_mtime</code>. What does <code>filecmp.cmp(a, b)</code> report, confirmed live?</p>
+    <button class="opt" data-ok>True -- the matching stat signature fools the shallow default</button>
+    <button class="opt">False -- content is always checked first regardless of flags</button>
+    <button class="opt">it raises ValueError whenever both files' mtimes collide exactly, always</button>
+  </div>
+  <div class="q" data-why="filecmp.dircmp sorts filenames into left_only/right_only for names present on only one side, and same_files/diff_files for names present in both -- confirmed live across a 5-file fixture. cmpfiles() is the separate tool for checking one explicit list of names instead of scanning a whole tree.">
+    <p class="stem">What does <code>filecmp.dircmp(dir1, dir2).diff_files</code> list, confirmed live?</p>
+    <button class="opt" data-ok>names present in both dirs whose shallow signatures don't match</button>
+    <button class="opt">every filename that exists only in dir1, never in dir2</button>
+    <button class="opt">every filename in either dir, regardless of its match status</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> the standard library's <a href="https://docs.python.org/3/library/filecmp.html"><code>filecmp</code></a> docs for <code>cmp()</code>'s <code>shallow</code> parameter, <code>dircmp</code>'s full attribute list, and <code>cmpfiles()</code>.</p>
+
+<p class="next">New terms today are in the <a href="../reference/glossary.html#day125">glossary</a> under Day 125.<br>
+Cadence note: today is fresh day 2 of the current three-fresh-then-review cycle (Days 124-126) — Day 126 should be fresh day 3, then Day 127 the next review day, spanning Days 124-126. <code>calendar</code> and <code>socket</code> remain the two longest-standing ruled-out candidates (thin content and scope-depth respectively); <code>selectors</code>, <code>sched</code>, and <code>signal</code> stay parked, skewing toward the OS/event-loop depth <code>MISSION.md</code> excludes, unless a heavier single-module topic turns up first.<br><br>
+💬 Anything unclear — why <code>shallow=True</code> is the default despite the trap, or when to reach for <code>hashlib</code> instead? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

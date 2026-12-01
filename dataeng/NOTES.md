@@ -8913,3 +8913,157 @@ along the Phase 2 spine, adapted to the learning records.
   — both have gone two rounds without fresh attention (Kafka since 74,
   Airflow since 75 counting only the XComArg half) — unless a sharper named
   follow-up or learner signal turns up first.
+
+- 2026-12-01 (headless 06:00 run, Day 77 generated): seventy-seventh lesson,
+  `0077-airflow-dead-letter-replay-schedule.html`. Confirmed via the
+  filesystem that no `lessons/0077-*.html` existed and no `n: 77` row was in
+  `assets/nav.js` before starting (both checked explicitly as the first step,
+  per this round's own idempotency-first instruction). Read `MISSION.md`,
+  `NOTES.md` in full this round (not just the tail — the conventions,
+  scope-boundary and verification sections too, since this round's own brief
+  called out reading the whole file), `PLAN.md`, `RESOURCES.md`, every file in
+  `learning-records/` (still just the one 2026-09-14 baseline), and
+  `assets/nav.js` before picking anything. No DB read was attempted —
+  confirmed already that the course_progress table has no signal beyond the
+  baseline, consistent with every round since Day 8.
+  **Topic choice:** Day 76's own closing note said Kafka (since 74) and
+  Airflow (since 75, counting only the XComArg half) had both gone two rounds
+  without fresh attention, against dbt's fourth recent round. Re-scanned
+  named-but-unbuilt follow-ups across recent lessons' own scope lines rather
+  than trusting that list verbatim: Day 73's `map_index_template`-from-
+  return-value half (still open, no learner signal pointing at it
+  specifically), Day 70's composite-key constraint (still blocked — grepped
+  `PLAN.md`'s whole domain table again, still no multi-column natural key
+  anywhere), Day 72/74's Kafka static-membership follow-ups (more than two
+  members, the broker-side `group.max.session.timeout.ms` bound — both
+  explicitly named in their own scope lines as past this course's
+  working-level Kafka depth per `MISSION.md`, so not genuinely buildable
+  in-scope picks), and Day 62's own closing note: "scheduling today's replay
+  script as a periodic Airflow task is the most concrete remaining idea this
+  round is aware of, if a second DAG slot or a real trigger for it ever makes
+  sense." Checked that precondition directly rather than assuming it was
+  still unmet — grepped every lesson since Day 62 for `dags/` and found Day
+  69 built a second, genuinely independent DAG (`dags/city_sla_check.py`),
+  kept alive and extended by Days 71, 73 and 75. The precondition Day 62
+  named is therefore now true, and nothing since has used it to schedule the
+  replay script. Picked this over the two blocked/out-of-scope Kafka
+  follow-ups and the still-open Airflow one for one concrete reason: it is a
+  genuine, bounded, in-scope, immediately buildable gap with a named
+  precondition that this project's own history just satisfied, not a fresh
+  guess — the same "reread a closing note once its own blocking condition
+  might have changed" method Day 76 used on Day 9's snapshot gap. It also
+  touches both of the two threads that had gone longest without attention at
+  once (a Kafka-origin artifact — Day 41/62's dead-letter table and replay
+  script — wired into Airflow orchestration), rather than forcing a choice
+  between them. No pandas, no Python-language teaching (one `BashOperator`
+  block, the same shape Day 7 already used, not new language ground), no
+  API/idempotency re-derivation — grepped the finished lesson for all three
+  and found only the one-line callback to Day 6's already-established
+  `ON CONFLICT` mechanism, consistent with the overlap rule.
+  **Content:** a new standalone third DAG, `dags/dead_letter_replay.py`,
+  wrapping Day 62's already-idempotent `scripts/replay_dead_letters.py` in a
+  `BashOperator` on an `@hourly` schedule, `catchup=False` and
+  `max_active_runs=1` (Day 7's and Day 54's own reasoning reused, not
+  rederived, for each respective setting), plus one `retries` for the same
+  transient-failure reason Day 7 named for the real pipeline. Defended two
+  design choices explicitly, the same "say why, don't just assert" convention
+  recent rounds have used: a third DAG rather than folding the task into
+  `city_sla_check` (two unrelated jobs on two different cadences — daily SLA
+  checking versus hourly dead-letter retry — would make one DAG's failure
+  page ambiguous about which job broke), and `@hourly` specifically (keeps a
+  transient failure's quarantine window short without inventing a new
+  mechanism, reusing the same cron-alias vocabulary `@daily` already
+  established). Named one real, honest limitation rather than glossing over
+  it: `replay_dead_letters.py` as Day 62 wrote it has no `sys.exit()` call, so
+  it always exits 0 regardless of whether anything was actually fixed —
+  confirmed directly by rereading Day 62's own published script in this
+  lesson's `main()` — so today's `BashOperator` task cannot distinguish "ran
+  clean, nothing to do" from "ran clean, fixed three rows" without a human
+  reading the task log, named as a concrete unbuilt follow-up in the scope
+  line rather than left implicit.
+  **Verification:** confirmed live this round, not from memory. Built a
+  scratch directory at the repo root (`.scratch-dataeng-77/`, not `/tmp`, per
+  this file's own convention) with today's new `dags/dead_letter_replay.py`
+  copied byte-for-byte from the finished lesson text, plus reconstructed
+  stand-ins for the two existing DAGs (`dags/city_sla_check.py`,
+  `dags/food_delivery_pipeline.py`) so the DagBag parse would reflect all
+  three DAGs coexisting, the way the real repo has them. `uv run python3 -m
+  py_compile` was clean on all three files. Installed `apache-airflow==3.3.1`
+  fresh via `uv run --with` (130 packages, no approval friction this round)
+  and ran a real `DagBag(dag_folder='dags')` parse: `import_errors: {}`,
+  `dag_ids: ['city_sla_check', 'dead_letter_replay', 'food_delivery_pipeline']`,
+  confirming today's new file coexists cleanly with both prior DAGs rather
+  than shadowing either. This caught a real mistake in the lesson's own draft
+  Verify block before it shipped: `dag.timetable.summary` does not exist on
+  this pinned version's `CronTriggerTimetable` object (`AttributeError`) —
+  read the object's own `dir()` directly and found `.expression` instead
+  (`'0 * * * *'` for `@hourly`), confirmed live, then fixed the lesson's
+  Verify block to use `dag.timetable.expression` and added a short note
+  explaining why a `.summary`-style attribute doesn't exist on this version,
+  rather than silently correcting it with no trace. Also confirmed
+  `dag.catchup`, `dag.max_active_runs` and `[t.task_id for t in dag.tasks]`
+  all read back exactly as configured (`False`, `1`, `['replay_dead_letters']`)
+  against the same real parse — every value in the lesson's published Verify
+  block is copy-pasted from this round's actual terminal output, not
+  hand-derived. Separately confirmed Day 62's own `replay_dead_letters.py`
+  text has no `sys.exit()` call anywhere in `main()` (grepped the finished
+  Day 62 lesson directly) before writing today's exit-code limitation as
+  fact rather than assumption. No dbt snippet in this lesson (pure
+  Airflow/Python), so no `dbt parse` step applied this round, the same shape
+  prior pure-Airflow rounds used. What was **not** confirmed live: the
+  actual hourly hand-off and a genuinely stuck/fixed row's real task-log
+  output rest on this round's DagBag-level parse and Day 62's own prior
+  verification of the script's control flow, not a live `airflow dags test`
+  run — the standing `airflow db migrate`/`airflow dags test` approval-gate
+  block applied again this round exactly as expected (now forty-three
+  rounds, 35-77), flagged in the lesson's own scope line. Deleted the whole
+  scratch directory afterward.
+  Quiz word counts verified with a small Python script (regex-extracting
+  each `<button class="opt">`'s text and splitting on whitespace, the same
+  counting convention every round since Day 5 has used) run via `uv run
+  python3` against the saved HTML. First draft came up uneven on two of three
+  questions (9/10/9 and 11/12/11) — several word-for-word edit passes,
+  re-running the script after each edit, to reach a clean 10/10/10 and
+  12/12/12 split (Q1 was already 10/10/10 on the first draft). HTML structure
+  verified via paired open/close tag counts on every tag that appears (`div`
+  6/6, `p` 17/17, `table` 1/1, `tr` 3/3, `td` 4/4, `th` 2/2, `pre` 4/4, `code`
+  63/63, `h1` 1/1, `h2` 7/7, `button` 9/9, `script` 3/3, `em` 2/2, `strong`
+  4/4, `a` 3/3, `span` 30/30) and a bare-`&` regex scan — zero bare `&` found.
+  No `<dfn>` term appears in today's lesson at all — checked
+  `reference/glossary.html` for "replay" (already defined under Day 62),
+  "BashOperator" (already defined under Day 7), "catchup" and "max_active_runs"
+  (already defined under Day 7 and Day 54 respectively) before writing
+  anything, and every concept today's lesson needed was already a glossary
+  entry or plain English — so no new glossary section was added this round, a
+  genuine repeat of Day 76's "zero new terms" outcome, and the lesson's own
+  closing line says so explicitly. `reference/glossary.html` itself was not
+  modified this round; re-checked anyway for tag balance as a sanity check
+  (`h2` 74/74, `table` 74/74, matching Day 75's last count unchanged).
+  `node --check` clean on `nav.js` after today's edit.
+  Registered Lesson 77 in `assets/nav.js` right after the `n: 76` entry,
+  dated 2026-12-01.
+  `dataeng/learning-records/` was not touched this round — today's pick came
+  from Day 62's own named follow-up whose precondition Days 69-75 happened to
+  satisfy, not a new durable fact about the learner distinct from the single
+  2026-09-14 baseline record on file, the same reasoning recent rounds have
+  each used.
+  Ran `git status --short -- dataeng/` before finishing: only `assets/nav.js`
+  (modified), `NOTES.md` (modified) and
+  `lessons/0077-airflow-dead-letter-replay-schedule.html` (new, untracked) —
+  no cross-course contamination, and `reference/glossary.html` correctly
+  untouched since no new term was added.
+  **Next up:** this round closed Day 62's own named follow-up (scheduling the
+  dead-letter replay script) now that a second DAG slot genuinely existed.
+  Left open and named again today: making `replay_dead_letters.py` exit
+  non-zero on a still-broken row (a concrete, one-line follow-up, not built
+  this round), wiring Day 46's existing dead-letter alert-threshold shape to
+  this table specifically, Day 73's `map_index_template`-from-return-value
+  half, and Day 70's dbt composite-key constraint (still blocked — no table
+  in this project has a genuine composite natural key). The `airflow db
+  migrate`/`airflow dags test` approval-gate block remains the standing,
+  unresolved environment limitation (now forty-three rounds, 35-77) — still
+  worth a human granting it once. With today's round, both Kafka (via the
+  dead-letter artifact) and Airflow got attention in one lesson; a future
+  round's gap-scan should weigh a fresh dbt pick next, or whichever named
+  follow-up or learner signal turns up first, rather than assuming any one of
+  the three by default.

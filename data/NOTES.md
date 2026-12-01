@@ -13817,3 +13817,135 @@
   `learning-records/` entry — still no completion/quiz signal beyond the
   Lesson 1 baseline. Next round's fresh scan starts clean; no candidate
   pre-committed.
+- 2026-12-01 generation (Lesson 145, headless run): idempotency check
+  passed first — confirmed no `lessons/0145-*.html` file and no `n: 145`
+  entry existed in `nav.js` before writing anything. Re-read `MISSION.md`
+  (unmodified throughout), this file's own tail (Lessons 140-144), the
+  sole `learning-records/0001-baseline-sql-strong-python-basic.md` file
+  (no `lesson_completed`/quiz/kata signal has ever been recorded for
+  `data` beyond routine `lesson_generated` rows — confirmed per the task's
+  own pre-supplied note that this morning's DB check found nothing new),
+  `RESOURCES.md`, and `assets/nav.js` in full before picking today's
+  topic. Lesson 144's own closing note said a future round owes a brand
+  new fresh scan with nothing pre-committed — ran exactly that: grepped
+  every lesson body and the glossary case-insensitively for a wide batch
+  of still-plausible pandas/NumPy names (`nlargest`/`nsmallest`,
+  `.update(`, `pd.IndexSlice`, `np.flip`/`np.interp(`, the `np.nan*`
+  family, `read_feather`/`to_pickle`/`read_html`, `Series.str.len(`/
+  `startswith`/`zfill`, `pd.set_option`, `Series.is_unique`/`hasnans`,
+  and more) — every one of those was already covered or was an
+  uncredited passing mention. One genuine, sharper gap turned up on
+  closer inspection: `Series.replace()`/`DataFrame.replace()` is cited BY
+  NAME once, inside Lesson 123's own prose ("Lesson 65's
+  `Series.replace()` has to be reached for separately..."), but Lesson 65
+  never actually taught `.replace()` — it taught `.where()`/`.mask()`
+  instead, a different method entirely. Confirmed directly via grep: zero
+  lessons teach `.replace()` as its own topic anywhere in Lessons 1-144 —
+  the exact same "cited uncredited, never actually built" shape this
+  course hit once before with `query()` (flagged in Lesson 20's entry,
+  built in Lesson 22). Picked it over the other batch candidates since
+  it's a commonly-tested pandas method with a genuine, sharp, confirmed
+  trap, not just an unbuilt vocabulary gap. Verified directly in this
+  round's own scratch sandbox (pandas 3.1.2, numpy 2.5.5, `uv run --with
+  pandas`) rather than trusting memory or the stale uncredited citation:
+  confirmed the headline contrast against Lesson 27's `.map()` first —
+  `regions.map({"North": "N"})` on a 3-value Series with "South"/"West"
+  unmapped returns `['N', nan, nan]`, while `regions.replace({"North":
+  "N"})` on the identical dict returns `['N', 'South', 'West']` — `.map()`
+  demands a complete lookup and NaNs anything missing from it, `.replace()`
+  does the opposite, touching only what it's explicitly told about and
+  leaving everything else untouched. Confirmed all four call shapes
+  directly: a plain scalar pair scans and replaces across every column of
+  a whole DataFrame; a flat dict does the same; two parallel lists do a
+  many-to-one positional swap; and a per-column dict-of-dicts
+  (`df.replace({"customer": {"An": "AN"}, "no_such_col": {"x": "y"}})`)
+  targets only the named columns, confirmed to silently ignore a
+  nonexistent column key with no `KeyError` at all. The headline trap this
+  round's own scratch sandbox surfaced and verified directly, twice: a
+  single `NaN` (or any float) injected via `.replace()` into an
+  all-integer (`int64`) Series silently upcasts the WHOLE column to
+  `float64` — confirmed with `pd.Series([1,0,1,-1],
+  dtype="int64").replace(-1, np.nan).dtype` returning `float64`, not just
+  the one replaced cell changing type; confirmed the identical silent
+  upcast fires even with no `NaN` at all, just an incompatible float
+  replacement value (`pd.Series([1,2,3],
+  dtype="int64").replace(2, 200.5).dtype` also `float64`) — the same "no
+  crash, quietly wrong dtype" family this course already flagged from
+  Lesson 41's `.astype()` and Lesson 25's category dtype, just triggered
+  from the opposite direction. Separately confirmed a value never found
+  anywhere is a safe no-op (`pd.Series(["a","b"]).replace("z",
+  "Z")` stays `['a', 'b']` exactly, no error), confirmed `.replace()` is
+  not in-place by default (same convention as nearly every pandas method
+  this course has covered), and confirmed `regex=True` switches to
+  pattern-based find/replace that works across an entire multi-column
+  DataFrame in one call (`codes.replace(r"\d", "", regex=True)` on a
+  2-column/2-row frame strips digits from every cell in both columns at
+  once) — the one call-shape where `.replace()` and `.str.replace()`
+  (Lesson 77) genuinely overlap, contrasted explicitly since `.str.replace()`
+  only ever works on one string Series at a time. Added exactly one new
+  glossary row, ".replace()" — directly after Lesson 144's
+  `.rename_axis()` entry; confirmed via a scripted tag-count check using
+  `Grep -o` plus manual line-count arithmetic (table/tr/td/th/dfn balanced
+  1/1, 227/227, 678/678, 3/3, 25/25 — exactly +1 row/+3 cells/+1 dfn from
+  Lesson 144's own confirmed 226/675/3/24 baseline) and confirmed the
+  lesson's one `<dfn>` tag matches the glossary row's embedded copy
+  verbatim, matching the established duplicate-markup convention. Also
+  included an explicit `.interview` callout div, matching this course's
+  standing rule. While building the HTML, caught and fixed a real
+  tag-balance bug of my own authoring before shipping — the `.callout`
+  div's lead paragraph was originally written with no opening `<p>` tag,
+  only a stray closing `</p>` partway through, the same latent pattern
+  precedent Lesson 144's own callout div turns out to carry too (noted
+  here for a future round to consider cleaning up); restructured this
+  lesson's own callout to open and close its `<p>` explicitly rather than
+  copy that ambiguity forward. A scripted tag-balance check (`Grep -o`
+  extraction, counted by hand) confirmed the lesson file fully balanced
+  after the fix: html/head/body 1/1/1, div 6/6, p 22/22, h1 1/1, h2 8/8,
+  strong 5/5, button 9/9, script 3/3, dfn 1/1, span 69/69, em 2/2, a 2/2,
+  title 1/1, code 103/103, pre 8/8, with exactly one raw unescaped `&&`
+  (two raw `&` characters) inside the lesson's own `cd ~/learning/data &&
+  uv run ...` shell command, appearing once inside its own `pre`/`code`
+  block — the same established exception as every prior round (confirmed
+  a regex-based unescaped-`&` scan using a negative lookahead silently
+  produced zero matches with ripgrep's non-backtracking engine, which
+  doesn't support lookaheads — caught by cross-checking with a plain `&`
+  search instead, worth flagging so a future round doesn't trust a
+  lookahead-based scan's silence). `node --check` confirmed `nav.js`,
+  `gloss.js`, and `quiz.js` all still parsed as valid JavaScript, both
+  before and after adding one `n: 145` entry and one `0145-replace` file
+  reference to `nav.js`. Quiz word counts required two rounds of
+  trimming/padding against a scripted exact-tokenization check (a small
+  Python script run via `uv run python3`, not hand-counted) — the first
+  draft landed on 10/12/9 for Q1 and 11/12/12 for Q3, both mismatched
+  (Q2 was already 12/12/12 on the first draft) — before landing on exactly
+  12/12/12 across all three questions, confirmed with a second,
+  independent re-run of the same script; one `data-ok` per question
+  throughout, confirmed via a direct grep. The first run of the shipped
+  (unsolved) `practice/145_replace.py`, run directly from its real
+  `practice/` location via `uv run --with pandas python3`, printed
+  exactly 2 ✗ with no raw traceback, as expected (this practice file has
+  no external CSV fixture dependency — both exercises build their own
+  small inline Series). Building the solved copy inside a scratch
+  directory `.scratch-data-145/` (created at the repo root, deleted
+  after, never tracked by git) printed both ✓ and "All green" on the
+  first attempt, no further fixes needed. Re-ran the real shipped file
+  directly from its `practice/` location again afterward and reproduced
+  the identical original all-✗ result, confirming the solved copy's edits
+  never leaked back into the shipped baseline. `bin/record-progress data
+  lesson_generated --day 145 --lesson 0145-replace.html --detail
+  '{"by":"claude-sonnet-5"}'` ran successfully via direct call from the
+  repo root, no workaround needed this round. This round's own fresh scan
+  closed the one gap it found (`.replace()`) and found zero further
+  candidates among the batch it checked today — a future round owes a
+  brand new fresh scan with nothing pre-committed, per this course's
+  standing convention. No new `data/learning-records/` entry was added —
+  routine lesson, no new completion/quiz signal since mid-October, per the
+  task's own pre-supplied note that this morning's DB check found
+  nothing new beyond the Lesson 1 baseline. No new `RESOURCES.md` line was
+  added — the cited pandas `DataFrame.replace()` API reference is already
+  covered by the existing "Docs: pandas User Guide" grouping. `git status
+  --short data/` is expected to show only the intended `data/` files
+  touched (`data/assets/nav.js`, `data/reference/glossary.html`, new
+  `data/lessons/0145-replace.html`, new `data/practice/145_replace.py`,
+  and this file). The scratch directory `.scratch-data-145/` was deleted
+  after verification, at the repo root but never tracked by git.

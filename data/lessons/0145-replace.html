@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 145 · Series.replace() / DataFrame.replace(): value swap, not NaN-on-miss like .map()</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">Data Wrangling · Lesson 145 · ~20 min · 1 Dec 2026</p>
+<h1>Series.replace() / DataFrame.replace(): value swap, not NaN-on-miss like .map()</h1>
+<p class="byline">Lesson 144's own closing note said a future round owes a brand new fresh scan, nothing pre-committed. Ran exactly that: grepped every lesson body, every practice file, and the glossary case-insensitively for a wide batch of still-plausible pandas/NumPy names (<code>nlargest</code>/<code>nsmallest</code>, <code>.update(</code>, <code>pd.IndexSlice</code>, <code>np.flip</code>/<code>np.interp(</code>, <code>np.nanmean</code>/<code>np.nansum</code> and the rest of the <code>np.nan*</code> family, <code>read_feather</code>/<code>to_pickle</code>/<code>read_html</code>, <code>Series.str.len(</code>/<code>startswith</code>/<code>zfill</code>, <code>pd.set_option</code>, <code>Series.is_unique</code>/<code>hasnans</code>) — every one already covered or merely an uncredited passing mention. One genuine gap stood out on closer look: <code>Series.replace()</code>/<code>DataFrame.replace()</code> is cited BY NAME once in Lesson 123's prose ("Lesson 65's <code>Series.replace()</code>") but Lesson 65 never actually taught it — it taught <code>.where()</code>/<code>.mask()</code> instead, a different method entirely. Confirmed via grep: zero lessons teach <code>.replace()</code> as its own topic, the exact same "used uncredited, never built" shape this course hit once before with <code>query()</code> (Lessons 20-22). Built it today.</p>
+
+<h2>1 · replace() swaps specific VALUES; .map() (Lesson 27) demands a COMPLETE lookup</h2>
+<p>Confirmed directly (pandas 3.1.2), <code>.replace()</code> looks and feels like <code>.map()</code> — both take a dict and swap values — but they fail in opposite directions on a value the dict doesn't mention:</p>
+<pre><code>regions = pd.Series([<span class="str">"North"</span>, <span class="str">"South"</span>, <span class="str">"West"</span>])
+partial = {<span class="str">"North"</span>: <span class="str">"N"</span>}   <span class="cm"># South/West not mentioned</span>
+
+regions.map(partial).tolist()        <span class="cm"># ['N', nan, nan]      -- confirmed: unmapped values become NaN</span>
+regions.replace(partial).tolist()    <span class="cm"># ['N', 'South', 'West'] -- confirmed: unmapped values pass through untouched</span></code></pre>
+<p><dfn data-en="a Series/DataFrame method that swaps specific values for other values -- given as a scalar pair, a dict, or parallel lists -- leaving every value it was not told about completely untouched; distinct from map(), which requires a complete lookup and turns any value missing from it into NaN" data-vn="method của Series/DataFrame dùng để đổi một số giá trị cụ thể sang giá trị khác -- truyền vào 1 cặp scalar, 1 dict, hay 2 list song song -- còn giá trị nào KHÔNG được nhắc tới thì giữ nguyên hoàn toàn; khác hẳn map() (Lesson 27), vốn cần tra đủ toàn bộ giá trị và biến giá trị thiếu trong lookup thành NaN">.replace()</dfn> is confirmed directly to be the safer default for "fix these few known values, leave everything else alone" — exactly the shape <code>.map()</code>'s own Lesson 27 glossary entry warns against trusting on an incomplete dict. The SQL mental model: <code>.replace()</code> reads like <code>CASE WHEN col = 'North' THEN 'N' ELSE col END</code> — the <code>ELSE col</code> keeps the original value — while <code>.map()</code> reads like a join against a lookup table with no fallback, so an unmatched row comes back NULL.</p>
+
+<h2>2 · Four call shapes: scalar pair, dict, parallel lists, and per-column dict-of-dicts</h2>
+<p>Confirmed directly, the simplest form replaces one scalar with another, same on a whole DataFrame as on a Series:</p>
+<pre><code>df = pd.DataFrame({<span class="str">"customer"</span>: [<span class="str">"An"</span>, <span class="str">"Binh"</span>, <span class="str">"Binh"</span>, <span class="str">"An"</span>],
+                   <span class="str">"region"</span>: [<span class="str">"North"</span>, <span class="str">"South"</span>, <span class="str">"South"</span>, <span class="str">"North"</span>],
+                   <span class="str">"amount"</span>: [<span class="kw">120.0</span>, <span class="kw">35.5</span>, <span class="kw">180.0</span>, <span class="kw">42.0</span>]})
+
+df.replace(<span class="str">"An"</span>, <span class="str">"AN_VIP"</span>)   <span class="cm"># confirmed: every column scanned, "An" swapped wherever found</span></code></pre>
+<p>Confirmed directly, a single flat dict applies the same way — each key checked against every column:</p>
+<pre><code>df[<span class="str">"region"</span>].replace({<span class="str">"North"</span>: <span class="str">"N"</span>, <span class="str">"South"</span>: <span class="str">"S"</span>})   <span class="cm"># ['N', 'S', 'S', 'N']</span></code></pre>
+<p>Confirmed directly, two parallel lists do a many-to-one or one-to-one positional swap, and a <strong>per-column dict-of-dicts</strong> targets only the named columns, leaving every other column — including one that doesn't even exist — untouched with no error:</p>
+<pre><code>df[<span class="str">"region"</span>].replace([<span class="str">"North"</span>, <span class="str">"South"</span>], <span class="str">"N"</span>)   <span class="cm"># ['N', 'N', 'N', 'N'] -- confirmed, many-to-one</span>
+
+df.replace({<span class="str">"customer"</span>: {<span class="str">"An"</span>: <span class="str">"AN"</span>}, <span class="str">"no_such_col"</span>: {<span class="str">"x"</span>: <span class="str">"y"</span>}})
+<span class="cm"># confirmed: customer column changed, amount/region untouched, the bad key silently ignored -- no KeyError</span></code></pre>
+
+<h2>3 · The real trap: replacing with NaN works fine; replacing a dtype-incompatible value silently upcasts</h2>
+<p>Unlike Lesson 144's <code>.rename_axis()</code> trap (a function call failing on <code>None</code>), <code>.replace()</code>'s sharpest edge is quiet rather than loud, confirmed directly, twice:</p>
+<pre><code>flags = pd.Series([<span class="kw">1</span>, <span class="kw">0</span>, <span class="kw">1</span>, -<span class="kw">1</span>], dtype=<span class="str">"int64"</span>)
+
+flags.replace(-<span class="kw">1</span>, np.nan)
+<span class="cm">-- 0    1.0
+-- 1    0.0
+-- 2    1.0
+-- 3    NaN
+-- dtype: float64   # confirmed: the WHOLE column silently upcast int64 -> float64</span></code></pre>
+<div class="callout">
+<p><strong>Confirmed directly, why this is the sharp part:</strong> a single <code>NaN</code> (or any float) injected into an all-integer column forces the whole Series to <code>float64</code>, confirmed directly — <code>int64</code> has no representation for <code>NaN</code> at all, so pandas silently widens every other value along with it rather than raising. This is the same "no crash, quietly wrong [dtype]" shape Lesson 41's <code>.astype()</code> lesson and Lesson 25's category-dtype lesson both already flagged, just triggered from the opposite direction — a <em>replace</em> call instead of an explicit cast. The practical fix, confirmed directly: check <code>.dtype</code> immediately after any <code>.replace()</code> call that might introduce <code>NaN</code> or a float into an integer column, same reflex as checking shape after a merge (Lesson 5).</p>
+<pre><code>s = pd.Series([<span class="kw">1</span>, <span class="kw">2</span>, <span class="kw">3</span>], dtype=<span class="str">"int64"</span>)
+s.replace(<span class="kw">2</span>, <span class="kw">200.5</span>).dtype   <span class="cm"># float64 -- confirmed, same silent upcast even with no NaN involved</span></code></pre>
+</div>
+<p>Confirmed directly, a value not found anywhere raises nothing and changes nothing — <code>pd.Series(["a","b"]).replace("z", "Z")</code> stays <code>['a', 'b']</code> exactly — and <code>.replace()</code> is confirmed not-in-place by default, same convention as nearly every pandas method this course has covered.</p>
+
+<h2>4 · regex=True turns replace() into a pattern-based find/replace, across a whole DataFrame too</h2>
+<p>Confirmed directly, passing <code>regex=True</code> treats every key/value as a regular expression instead of a literal match — and unlike <code>Series.str.replace()</code> (not yet covered, out of scope today), it works across an entire DataFrame in one call, column by column:</p>
+<pre><code>codes = pd.DataFrame({<span class="str">"a"</span>: [<span class="str">"x1"</span>, <span class="str">"y2"</span>], <span class="str">"b"</span>: [<span class="str">"z3"</span>, <span class="str">"w4"</span>]})
+
+codes.replace(<span class="str">r"\d"</span>, <span class="str">""</span>, regex=<span class="kw">True</span>)
+<span class="cm">-- confirmed:   a  b
+--             0  x  z
+--             1  y  w</span></code></pre>
+<p>Confirmed directly, this is the one call-shape where <code>.replace()</code> and <code>.str.replace()</code> genuinely overlap — <code>.str.replace()</code> only ever works on one string Series at a time, while <code>.replace(regex=True)</code> can sweep a pattern across many columns of mixed content in a single line, the same "operate on the whole table, not one column" shape Lesson 24's <code>np.select()</code> favored over chained single-column calls.</p>
+
+<div class="interview">
+<p><strong>Q: "I need to recode a handful of known bad values in a column — 'N/A', '-1', 'unknown' — to a real NaN, without touching anything else. What would you reach for and why?"</strong> A strong answer, out loud: <em>"replace(), not map(). map() needs a complete lookup for every value in the column, so anything I forget to list comes back as NaN too — which is exactly the opposite of what I want here, since I only want to touch THOSE three known bad values. df['col'].replace(['N/A', '-1', 'unknown'], np.nan) leaves every other value exactly as it was. The one thing I'd double-check right after: if that column was an integer dtype, injecting a NaN silently upcasts the whole column to float64, since int64 can't hold NaN at all — no error, no warning, just a dtype that quietly changed. So I'd run .dtype right after to confirm it's the dtype I actually expect before passing the column downstream. If the bad values were patterns rather than exact strings — trailing junk characters, inconsistent casing — I'd add regex=True instead of listing every literal variant by hand."</em> The signal: naming the map()-vs-replace() missing-value contrast unprompted, and catching the silent dtype upcast before it ships.</p>
+</div>
+
+<h2>Scope line</h2>
+<p>This lesson covers <code>Series.replace()</code>/<code>DataFrame.replace()</code>'s confirmed value-swap behavior (leaving unmentioned values untouched, the inverse of <code>.map()</code>'s NaN-on-miss default), the confirmed scalar/dict/parallel-list/per-column-dict call shapes, the confirmed silent dtype upcast when a replacement value doesn't fit the original dtype, the confirmed not-in-place default and no-match-no-op behavior, and the confirmed <code>regex=True</code> pattern-based form across a whole DataFrame. It does not cover <code>Series.str.replace()</code> (Lesson 77, one-Series-at-a-time string replacement) beyond the one direct contrast in Section 4, out of scope per this lesson's own value-swap focus.</p>
+
+<h2>Try it — self-checking practice (~20 min)</h2>
+<p>Open <code>practice/145_replace.py</code>, replace each <code>...</code>, and re-run until every check prints ✓:</p>
+<pre><code>cd ~/learning/data && uv run --with pandas python3 practice/145_replace.py</code></pre>
+<p>Exercise 1 confirms the Section 1 contrast: <code>.map()</code> with an incomplete dict turns an unmapped value into <code>NaN</code>, while <code>.replace()</code> with the identical dict leaves it untouched. Exercise 2 confirms the Section 3 trap: replacing a value with <code>np.nan</code> inside an all-integer Series silently upcasts the whole column to <code>float64</code>, and a value that is never found changes nothing at all.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory — no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="Confirmed directly: .replace() with a dict only swaps the values it was explicitly told about, leaving anything else in the Series completely untouched. .map() does the opposite with an identical dict -- any value not present as a key becomes NaN, since map() always demands a complete lookup.">
+    <p class="stem">Confirmed directly, calling <code>regions.replace({"North": "N"})</code> on a Series also holding "South" does what to the "South" rows?</p>
+    <button class="opt" data-ok>leaves them exactly as the string "South", completely untouched by the call</button>
+    <button class="opt">turns every single one of them into a silent missing NaN value</button>
+    <button class="opt">raises a loud KeyError right away about the unlisted "South" value here</button>
+  </div>
+  <div class="q" data-why="Confirmed directly: injecting a NaN (or any float) into an all-integer Series via .replace() silently upcasts the WHOLE column to float64, since int64 has no way to represent NaN at all. No error or warning is raised -- the dtype change has to be checked for afterward.">
+    <p class="stem">Confirmed directly, calling <code>pd.Series([1,0,1,-1], dtype="int64").replace(-1, np.nan)</code> returns a Series with what dtype?</p>
+    <button class="opt" data-ok>float64 -- the whole column silently upcasts once any NaN enters it</button>
+    <button class="opt">int64 -- unchanged, since only one value out of four was replaced</button>
+    <button class="opt">object -- pandas falls back to a generic mixed dtype for safety</button>
+  </div>
+  <div class="q" data-why="Confirmed directly: a value passed to .replace() that never actually appears in the Series raises nothing and changes nothing at all -- the call is a safe no-op on that value, unlike reindex-style methods that can raise on an unmatched label.">
+    <p class="stem">Confirmed directly, calling <code>pd.Series(["a","b"]).replace("z", "Z")</code> returns what?</p>
+    <button class="opt" data-ok>["a", "b"] stays unchanged -- "z" was never present, so nothing happens</button>
+    <button class="opt">a loud ValueError, since the given value "z" cannot be located anywhere</button>
+    <button class="opt">["Z", "Z"] -- every single element gets overwritten by the given value</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> the official pandas <a href="https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.replace.html"><code>DataFrame.replace()</code></a> API reference (per <code>RESOURCES.md</code>'s pandas User Guide grouping, ~5 min) — the page documents the scalar/dict/list/regex call shapes directly; the silent dtype-upcast behavior and the contrast with <code>.map()</code>'s NaN-on-miss default are confirmed directly in this lesson's own scratch sandbox (pandas 3.1.2, numpy 2.5.5).</p>
+
+<p class="next">All glossed terms are collected in the <a href="../reference/glossary.html">glossary</a> — <code>.replace()</code> is new today, added right after Lesson 144's <code>.rename_axis()</code> entry.<br>
+<strong>Next lesson:</strong> this round's own fresh scan found zero further candidates among the batch it checked today — a future round owes a brand new fresh scan with nothing pre-committed, per this course's standing convention.<br><br>
+💬 Anything unclear — the replace() vs map() contrast, the silent dtype upcast, or the practice file? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

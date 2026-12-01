@@ -304,6 +304,8 @@
       file: "lessons/0147-ef-core-explicit-loading-entry-collection-load.html" },
     { n: 148, date: "2026-11-30", title: "The flag that remembers whether you already loaded it",
       file: "lessons/0148-efcore-isloaded-navigationentry.html" },
+    { n: 149, date: "2026-12-01", title: "Upsert, now in C# too (and the gap that stays open)",
+      file: "lessons/0149-upsert-efcore-executeupdate.html" },
   ];
 
   const REFS = [

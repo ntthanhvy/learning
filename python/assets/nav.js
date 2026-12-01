@@ -256,6 +256,8 @@
       file: "lessons/0123-review-retrieval-day-24.html" },
     { n: 124, date: "2026-11-30", title: "Path.stat(): file metadata without opening the file",
       file: "lessons/0124-stat-file-metadata.html" },
+    { n: 125, date: "2026-12-01", title: "filecmp: comparing files and whole directories",
+      file: "lessons/0125-filecmp-comparing-files-and-directories.html" },
   ];
 
   const REFS = [

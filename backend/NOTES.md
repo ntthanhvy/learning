@@ -13396,3 +13396,111 @@ prior rounds have recorded, unchanged by this round since no fresh grep
 sweep was run on them; FluentValidation and Polly/.NET resilience
 libraries remain deliberately out of scope per MISSION.md's "concepts
 first" rule.
+
+## 2026-12-03 — Lesson 150: ExecuteUpdate's increment trick, and its own concurrency check
+
+Headless run. Idempotency confirmed first: no `lessons/0150-*.html` on
+disk and `nav.js`'s last entry was still `n: 149, date: "2026-12-01"`
+with no `n: 150` anywhere and no `2026-12-03` date present — safe to
+proceed. Read `MISSION.md` (unmodified), `RESOURCES.md`, all three
+`learning-records/` files (still none newer than Lesson 3), Lesson 149
+in full plus Lessons 35 and 119 for cross-reference, and the tail of
+`NOTES.md` for conventions. No `lesson_completed`/quiz/kata/review
+signal for backend newer than what NOTES.md already reflects, so this
+round paced as a normal sequential step from Lesson 149's own closing
+teaser, same as every recent round — no DB read attempted (not
+re-tested this round; prior rounds' blocks are assumed unchanged).
+
+Topic picked directly from Lesson 149's own three named deferred
+candidates: the `ExecuteUpdate`/`SetProperty` self-referencing overload
+(the increment case, a direct C# shape of Lesson 35's own `DO UPDATE
+SET count = count + 1`), the manual rows-affected concurrency-check
+pattern the same docs page describes, and SQL Server's `MERGE` (left
+for a future round — thin material on its own, no primary source
+fetched for it this round). A fresh `WebFetch` of the same
+`learn.microsoft.com/en-us/ef/core/saving/execute-insert-update-delete`
+page Lesson 149 cited confirmed verbatim: the "Updating multiple
+properties" chained-`SetProperty` example and its generated SQL; the
+"Referencing the existing property value" section's exact wording
+("the second argument to SetProperty is now a lambda function, and not
+a constant as before... b.Rating thus contains the rating before any
+change occurred") and its generated `SET [b].[Rating] = [b].[Rating] +
+1` SQL; the navigations-not-supported-directly limitation (named in
+this lesson's Scope line, not demonstrated); and the "Concurrency
+control and rows affected" section's own worked example (`Where(b =>
+b.Id == id && b.ConcurrencyToken == concurrencyToken)` then checking
+`numUpdated == 0`), adapted directly into this lesson's second code
+block. Not compiled in a `dotnet` scratch project this round — same
+interactive-approval-gate judgment call as every round since Lesson
+103, verified instead by close reading against the freshly fetched
+primary source.
+
+First draft put the new `SetProperty` `<dfn>` tag inside a `<pre><code>`
+block (attached to the token `SetProperty` in a code sample) — a
+dedicated `node` scratch check
+(`/tmp/.scratch-backend-150/dfn_in_pre.js`) confirmed no lesson from 1
+through 149 ever does this, so it was moved into the surrounding prose
+sentence instead, the house pattern every other `dfn` in this course
+follows. Same first draft also left a stray `</p>` with no matching
+opening tag inside the `callout` div (a copy-paste leftover from a
+`<p>`-wrapped callout pattern that isn't actually this course's
+convention — confirmed by checking Lessons 119 and 149's own callouts,
+both bare `<div class="callout">...</div>` with no inner `<p>`) — fixed
+to match.
+
+Quiz word counts needed several rewrite-and-recount passes to
+converge, via a throwaway `node` scratch script
+(`/tmp/.scratch-backend-150/check.js` plus a per-option-printing
+companion `check2.js`, both deleted after): first mechanical count read
+Q1 9/9/9/10, Q2 10/10/9/9, Q3 9/9/9/9 (correct on the first pass), Q4
+9/8/9/9 — three of four questions off by one word on one option each.
+Converged after rewriting the specific over/under-length options (never
+touching the `data-ok` answer's own meaning) to exactly 9/9/9/9 on all
+four questions; exactly one `data-ok` and four options per question
+confirmed the same way. Other checks via the first scratch script: tag
+balance clean on div/p/code/pre/h1/h2/em/strong/a/table/tr/td/th/thead/
+tbody/dfn/button/script (div 6/6, p 17/17, code 55/55, pre 4/4, h1 1/1,
+h2 5/5, em 2/2, strong 3/3, a 2/2, table/tr/td/th/thead/tbody 1/4/6/6/
+1/1, dfn 1/1, button 16/16, script 3/3); the lesson's one `dfn` term
+(`SetProperty`) carries both `data-en=`/`data-vn=`; zero unescaped `&`;
+one `<!DOCTYPE html>`/`<html>`/`</html>`; three script tags in gloss/
+quiz/nav order; `node --check` clean on `nav.js` (both before and after
+its edit), `gloss.js`, `quiz.js`.
+
+Registered Lesson 150 in `nav.js` (date 2026-12-03, today's actual
+generation date) right after `n: 149`; a count of `{ n: ` entries
+confirmed exactly 150 total after the edit. Added one row to
+`glossary.html` — `SetProperty` — a duplicate-term grep confirmed no
+prior collision before adding, and a `<tr>` count (439 before, 440
+after) confirmed exactly one row added. No new `RESOURCES.md` line —
+same `learn.microsoft.com` page Lesson 149 already cited inline, not
+yet listed in `RESOURCES.md` itself, following that lesson's own
+precedent of citing EF-Core API docs inline in "Go deeper" rather than
+duplicating into `RESOURCES.md`. No new `learning-records/` file — the
+topic came from Lesson 149's own standing-candidate list, not a new
+observation about the learner; `learning-records/` still has no entry
+newer than Lesson 3.
+
+DB: `bin/record-progress backend lesson_generated --day 150 --lesson
+0150-efcore-executeupdate-setproperty-increment.html --detail
+'{"by":"launchd"}'` invoked directly from the repo root — succeeded on
+the first try: `recorded: backend/lesson_generated day=150
+lesson=0150-efcore-executeupdate-setproperty-increment.html`.
+
+Scratch directory `/tmp/.scratch-backend-150/` holds only throwaway
+`node` verification scripts with no sensitive content and sits outside
+`backend/`, so it has no effect on this round's `git status` scope;
+left in place/cleaned up per this session's own closing steps.
+
+Candidates spotted but not picked this round, still worth checking
+fresh next time: SQL Server's `MERGE` statement as that engine's own
+upsert equivalent (named by Lesson 149, still not shown); the
+navigations-not-supported-directly limitation inside `SetProperty`
+lambdas, including the `Select`-projection workaround the docs
+demonstrate (named in today's Scope line, not demonstrated). HATEOAS
+(Lesson 97), checked twice already (Lessons 141, 142) and rejected both
+times on a thin-C#-angle basis, remains worth retiring as a standing
+candidate unless picked deliberately as a cold-start C# feature. Go's
+`select`-statement arbitration rules and Lesson 49's dead-letter queues
+remain deferred for the same reasons prior rounds have recorded,
+unchanged by this round since no fresh grep sweep was run on them.

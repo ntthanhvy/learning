@@ -306,6 +306,8 @@
       file: "lessons/0148-efcore-isloaded-navigationentry.html" },
     { n: 149, date: "2026-12-01", title: "Upsert, now in C# too (and the gap that stays open)",
       file: "lessons/0149-upsert-efcore-executeupdate.html" },
+    { n: 150, date: "2026-12-03", title: "ExecuteUpdate's increment trick, and its own concurrency check",
+      file: "lessons/0150-efcore-executeupdate-setproperty-increment.html" },
   ];
 
   const REFS = [

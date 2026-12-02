@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 146 · Series.str.findall(): every match as a Python list, and the NaN-input vs zero-match trap</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">Data Wrangling · Lesson 146 · ~20 min · 3 Dec 2026</p>
+<h1>Series.str.findall(): every match as a Python list, and the NaN-input vs zero-match trap</h1>
+<p class="byline">Lesson 43's own closing teaser named <code>str.findall()</code> "taught as its own topic in more depth" as a next-lesson candidate, and Lesson 44 repeated the same open teaser. Grepped every lesson body, every practice file, and the glossary case-insensitively for <code>findall</code>: it's used in Lesson 43's Section 4 as a quick contrast with <code>str.extractall()</code> — one code block, one quiz question about the two methods' output shapes — but never gets its own <code>&lt;dfn&gt;</code>, its own glossary row, or a close look at its own two sharp edges. The exact "used uncredited, never built" shape this course has hit before with <code>query()</code> and <code>.replace()</code>. Built it today, confirmed directly (pandas 3.1.2).</p>
+
+<h2>1 · findall() returns one Python list per row — not a reshaped table</h2>
+<p>Confirmed directly, <code>str.findall()</code> runs a regex against every row's text and collects <strong>all</strong> matches into a plain Python <code>list</code>, one list per row — a completely different result shape from Lesson 43's <code>str.extractall()</code>, which reshapes into a long <code>DataFrame</code> with a <code>MultiIndex</code>:</p>
+<pre><code>notes = pd.Series([<span class="str">"tags: urgent, gift"</span>, <span class="str">"tags: bulk"</span>, <span class="str">"no tags here"</span>, <span class="kw">None</span>])
+
+notes.str.findall(<span class="str">r"urgent|gift|bulk|fragile"</span>)
+<span class="cm">-- 0    [urgent, gift]
+-- 1            [bulk]
+-- 2                []     &lt;- confirmed: real text, zero matches -&gt; an EMPTY list
+-- 3               NaN     &lt;- confirmed: the input itself was missing -&gt; NaN, not []
+-- dtype: object</span></code></pre>
+<p><dfn data-en="a Series.str method that scans each row's text for every match of a regex and collects them into a plain Python list, one list per row -- a row whose text has zero matches gets an empty list, but a row whose original value was itself NaN returns NaN, not an empty list; unlike str.extractall() (Lesson 43), the result stays one row per original row rather than reshaping into a long DataFrame with a MultiIndex" data-vn="giữ nguyên 'str.findall()' — quét từng hàng tìm MỌI lần khớp của 1 regex, gom vào 1 list Python, mỗi hàng 1 list; hàng có chữ nhưng không khớp lần nào thì ra list rỗng [], còn hàng mà GIÁ TRỊ GỐC đã là NaN thì ra NaN (không phải list rỗng); khác str.extractall() (Lesson 43) -- không dàn thành bảng dài có MultiIndex, vẫn giữ nguyên 1 hàng = 1 hàng gốc">str.findall()</dfn> stays at one row per original row throughout — the result <code>Series</code> is the same length as the input, every time, confirmed directly.</p>
+
+<h2>2 · The real trap: zero matches is [], but a missing INPUT value is NaN — not the same thing</h2>
+<p>Confirmed directly, twice above: row 2 had real text ("no tags here") that the pattern simply never matched, and that correctly produced <code>[]</code> — an empty-but-present list. Row 3's original value was <code>None</code> to begin with, and that came back as <code>NaN</code>, a float, not a list at all:</p>
+<pre><code><span class="kw">type</span>(notes.str.findall(<span class="str">r"urgent|gift|bulk|fragile"</span>).iloc[<span class="num">2</span>])   <span class="cm"># &lt;class 'list'&gt; -- confirmed</span>
+<span class="kw">type</span>(notes.str.findall(<span class="str">r"urgent|gift|bulk|fragile"</span>).iloc[<span class="num">3</span>])   <span class="cm"># &lt;class 'float'&gt; -- confirmed, this is NaN</span></code></pre>
+<div class="callout">
+<p><strong>Confirmed directly, why this is the sharp part:</strong> code that assumes "every cell is a list" — <code>row.count(...)</code>, indexing with <code>[0]</code>, looping over it directly — crashes on the NaN row with a real <code>TypeError</code>, not a quiet wrong answer, the opposite failure mode from most of this course's earlier traps. The fix pandas itself ships for exactly this: <code>Series.str.len()</code> called on a <code>findall()</code> result returns the match <strong>count</strong> per row (an empty list's length is <code>0</code>, confirmed directly), and a genuinely-missing row correctly stays <code>NaN</code> rather than becoming a false <code>0</code> — the same "don't let a real gap pretend to be a real zero" discipline Lesson 43's own zero-match-row gotcha and Lesson 3's missing-data lessons both already taught, just surfacing through a different method this time.</p>
+<pre><code>notes.str.findall(<span class="str">r"urgent|gift|bulk|fragile"</span>).str.len()
+<span class="cm">-- 0    2.0
+-- 1    1.0
+-- 2    0.0   &lt;- confirmed: a real zero, text existed and nothing matched
+-- 3    NaN   &lt;- confirmed: stays NaN -- never silently coerced to 0
+-- dtype: float64</span></code></pre>
+</div>
+
+<h2>3 · A second, independent trap: more than one capture group returns a list of TUPLES</h2>
+<p>Confirmed directly, a pattern with <strong>no</strong> capture groups or exactly <strong>one</strong> returns a list of plain strings (as above). A pattern with <strong>two or more</strong> groups returns a list of <code>tuple</code>s instead — one tuple per match, one element per group — a shape change that is easy to miss when a pattern gets a second group added later without re-checking the output:</p>
+<pre><code>pd.Series([<span class="str">"a1 b2"</span>]).str.findall(<span class="str">r"[a-z]\d"</span>)         <span class="cm"># no groups:   [['a1', 'b2']]        -- confirmed, plain strings</span>
+pd.Series([<span class="str">"a1 b2"</span>]).str.findall(<span class="str">r"([a-z])\d"</span>)       <span class="cm"># one group:   [['a', 'b']]          -- confirmed, still plain strings</span>
+pd.Series([<span class="str">"a1 b2"</span>]).str.findall(<span class="str">r"([a-z])(\d)"</span>)     <span class="cm"># two groups:  [[('a', '1'), ('b', '2')]] -- confirmed, TUPLES now</span></code></pre>
+<p>Confirmed directly, this matches Python's own built-in <code>re.findall()</code> exactly — pandas' <code>str.findall()</code> is a thin, vectorized wrapper over it, row by row. Unlike <code>str.extractall()</code> (Lesson 43), <code>findall()</code> never names a group with <code>(?P&lt;name&gt;...)</code> either — there is no column to attach a name to, since the result stays a list, not a table.</p>
+
+<h2>4 · When to reach for findall() instead of extractall()</h2>
+<p>Confirmed directly against Lesson 43's own contrast: reach for <code>findall()</code> when the matches are meant to stay together as one list per row — about to feed an <code>.explode()</code> (Lesson 19), get counted with <code>.str.len()</code>, or get checked with <code>.apply(len)</code> — and the row-per-original-row shape matters more than a ready-made long table. Reach for <code>extractall()</code> when the goal genuinely is a reshaped table, ready for <code>groupby()</code>/<code>merge()</code> on individual matches without an extra explode step. Exploding a <code>findall()</code> result lands close to, but not identical to, <code>extractall()</code>'s output — confirmed directly, an empty-list row explodes into one <code>NaN</code> row (kept, not dropped) where <code>extractall()</code> would have dropped that row entirely:</p>
+<pre><code>notes.str.findall(<span class="str">r"urgent|gift|bulk|fragile"</span>).explode()
+<span class="cm">-- 0    urgent
+-- 0      gift
+-- 1      bulk
+-- 2       NaN    &lt;- confirmed: the [] row explodes to one NaN row, not zero rows
+-- 3       NaN    &lt;- confirmed: the already-NaN row explodes to NaN too, same label
+-- dtype: object   (extractall() would have DROPPED rows 2 and 3 instead)</span></code></pre>
+
+<div class="interview">
+<p><strong>Q: "You need to count how many keyword matches each row of a free-text column has, including rows that should correctly read zero." What would you reach for, and what's the trap?"</strong> A strong answer, out loud: <em>"str.findall() returns one list per row, so .str.len() on the result gives me a match count directly — an empty list from a row with real text but no match correctly lengths to 0. The trap I'd flag unprompted: that's only true if the original cell actually had text. A row whose value was already NaN before I even ran findall() comes back as NaN, not an empty list, and .str.len() correctly keeps it NaN rather than quietly turning it into a false 0 — so I wouldn't fillna(0) blindly without first checking whether some NaNs are 'real text, zero matches' or 'no text at all,' since collapsing both to 0 erases a real distinction. The second thing I'd check before shipping: if the pattern has two or more capture groups, findall() returns tuples instead of plain strings, which breaks downstream code that assumed every element was a string."</em> The signal: naming the NaN-input-vs-zero-match distinction and the tuple-vs-string group-count trap, both unprompted.</p>
+</div>
+
+<h2>Scope line</h2>
+<p>This lesson covers <code>Series.str.findall()</code>'s confirmed one-list-per-row result shape, the confirmed distinction between a real zero-match empty list and a genuinely-missing (<code>NaN</code>) input row, the confirmed match-counting idiom via <code>.str.len()</code> that preserves that distinction, the confirmed plain-string-vs-tuple split based on capture-group count (matching Python's own <code>re.findall()</code>), and the confirmed contrast with <code>.explode()</code> against <code>str.extractall()</code>'s (Lesson 43) drop-the-row behavior on zero matches. It does not cover <code>re</code> module usage beyond the one direct <code>re.findall()</code> equivalence note, out of scope per this lesson's own Series-method focus.</p>
+
+<h2>Try it — self-checking practice (~20 min)</h2>
+<p>Open <code>practice/146_str_findall.py</code>, replace each <code>...</code>, and re-run until every check prints ✓:</p>
+<pre><code>cd ~/learning/data && uv run --with pandas python3 practice/146_str_findall.py</code></pre>
+<p>Exercise 1 confirms the Section 1/2 contrast on the same four-row <code>notes</code> Series used throughout this lesson: a real zero-match row returns <code>[]</code>, a genuinely-missing input row returns <code>NaN</code>, and <code>.str.len()</code> preserves that distinction rather than collapsing both to <code>0</code>. Exercise 2 confirms the Section 3 trap: a pattern with two capture groups returns a list of tuples, not plain strings.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory — no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="Confirmed directly: a row whose text genuinely contains zero matches of the pattern returns an empty list, [] -- a real, present, empty result. A row whose ORIGINAL value was already NaN/None before findall() ever ran returns NaN itself, not an empty list, since there was no text to even scan in the first place.">
+    <p class="stem">Confirmed directly, calling <code>.str.findall(pattern)</code> on a row whose original value was <code>None</code> returns what?</p>
+    <button class="opt" data-ok>NaN itself -- there was no text to scan at all</button>
+    <button class="opt">an empty list, exactly the same as a real zero-match row</button>
+    <button class="opt">a loud TypeError, since None simply cannot be searched at all</button>
+  </div>
+  <div class="q" data-why="Confirmed directly: str.findall() matches Python's own built-in re.findall() exactly -- a pattern with zero or exactly one capture group returns a list of plain strings, but two or more capture groups switches every matched element to a tuple (one tuple per match, one entry per group). This silently changes the element type if a second group gets added to a pattern later without re-checking the output.">
+    <p class="stem">Confirmed directly, calling <code>.str.findall(r"([a-z])(\d)")</code> (TWO capture groups) on matching text returns what kind of list?</p>
+    <button class="opt" data-ok>a list of tuples, one per match, one entry per group</button>
+    <button class="opt">a list of plain strings, exactly like a one-group pattern here</button>
+    <button class="opt">a nested list of lists, one inner list per captured group</button>
+  </div>
+  <div class="q" data-why="Confirmed directly: Series.str.len() called on a findall() result returns the match COUNT per row -- an empty list's length is correctly 0, and a row that was already NaN before findall() ran stays NaN rather than being silently coerced to a false 0. This preserves the real difference between 'zero matches found' and 'no text to search' all the way through the count.">
+    <p class="stem">Confirmed directly, calling <code>.str.len()</code> on a <code>findall()</code> result row that is itself <code>NaN</code> returns what?</p>
+    <button class="opt" data-ok>NaN -- never silently coerced into a false zero count</button>
+    <button class="opt">0 -- same treatment as a real empty-list zero-match row</button>
+    <button class="opt">a loud ValueError, since NaN has no length to measure</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> the pandas User Guide's <a href="https://pandas.pydata.org/docs/user_guide/text.html#extracting-substrings">"Extracting substrings" section of Working with text data</a> (per <code>RESOURCES.md</code>'s pandas User Guide grouping, ~5 min) — the same page Lessons 42-44 linked, this time focused on the <code>findall()</code> example lower on the page; the NaN-input-vs-zero-match distinction and the tuple-vs-string capture-group split are confirmed directly in this lesson's own scratch sandbox (pandas 3.1.2, numpy 2.5.5).</p>
+
+<p class="next">All glossed terms are collected in the <a href="../reference/glossary.html">glossary</a> — <code>str.findall()</code> is new today, added right after Lesson 145's <code>.replace()</code> entry.<br>
+<strong>Next lesson:</strong> this round's own fresh scan closed the one gap it found (<code>str.findall()</code>, named as a candidate since Lesson 43) and checked a wide further batch with nothing else surviving — a future round owes a brand new fresh scan with nothing pre-committed, per this course's standing convention.<br><br>
+💬 Anything unclear — the NaN-input vs zero-match distinction, the tuple-vs-string capture-group trap, or the practice file? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

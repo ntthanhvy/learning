@@ -258,6 +258,8 @@
       file: "lessons/0124-stat-file-metadata.html" },
     { n: 125, date: "2026-12-01", title: "filecmp: comparing files and whole directories",
       file: "lessons/0125-filecmp-comparing-files-and-directories.html" },
+    { n: 126, date: "2026-12-03", title: "gzip: compressing and reading files on the fly",
+      file: "lessons/0126-gzip-compressing-files.html" },
   ];
 
   const REFS = [

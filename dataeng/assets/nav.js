@@ -90,6 +90,7 @@
     { n: 75, date: "2026-11-29", title: "Airflow: an XComArg straight into .expand_kwargs(), no list wrapper", file: "lessons/0075-airflow-expand-kwargs-xcomarg.html" },
     { n: 76, date: "2026-11-30", title: "dbt snapshots: the change a scheduled run can never see", file: "lessons/0076-dbt-snapshot-missed-intermediate-change.html" },
     { n: 77, date: "2026-12-01", title: "Scheduling Day 62's dead-letter replay: the second DAG slot that finally exists", file: "lessons/0077-airflow-dead-letter-replay-schedule.html" },
+    { n: 78, date: "2026-12-03", title: "dbt hooks: a post-hook ANALYZE and an on-run-end audit log", file: "lessons/0078-dbt-hooks-analyze-and-run-log.html" },
   ];
 
   const REFS = [

@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 150 · ExecuteUpdate's increment trick, and its own concurrency check</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+<p class="kicker">Backend Foundations · Lesson 150 · ~20 min</p>
+<h1>ExecuteUpdate's increment trick, and its own concurrency check</h1>
+<p class="byline">Lesson 149 showed <code>ExecuteUpdate</code> setting a property to a fixed value — <code>IsVisible</code> to <code>false</code> — and named two things it deliberately left open: a <code>SetProperty</code> overload that references the row's own current value instead of a constant, and how to guard an <code>ExecuteUpdate</code> write against a concurrent change when it skips the change tracker entirely. Both turn out to live on the same docs page, right next to each other. Today closes both.</p>
+
+<h2>1 · SetProperty's two shapes: constant vs. "whatever it already is, plus this"</h2>
+<p>Lesson 149's example passed <dfn data-en="the method called inside ExecuteUpdate's setter lambda to name one column to change -- takes the property to update and either a constant new value, or a second lambda that reads the row's own current value (e.g. a lambda computing rating + 1); multiple SetProperty calls can be chained in one ExecuteUpdate to change several columns in a single statement" data-vn="SetProperty (giữ nguyên) — method gọi trong lambda setter của ExecuteUpdate, khai 1 column cần đổi -- nhận property cần update và 1 giá trị hằng, hoặc 1 lambda thứ hai đọc giá trị hiện tại của row (vd lambda tính rating + 1); có thể nối nhiều SetProperty trong 1 ExecuteUpdate để đổi nhiều column cùng lúc, 1 statement duy nhất">SetProperty</dfn> a plain value. <code>SetProperty</code> also accepts multiple calls chained together, one per column, each still a constant:</p>
+<pre><code><span class="kw">await</span> context.Blogs
+    .Where(b =&gt; b.Rating &lt; <span class="dv">3</span>)
+    .ExecuteUpdateAsync(setters =&gt; setters
+        .SetProperty(b =&gt; b.IsVisible, <span class="kw">false</span>)
+        .SetProperty(b =&gt; b.Rating, <span class="dv">0</span>));</code></pre>
+<p>Lesson 35's other half — Postgres's <code>ON CONFLICT ... DO UPDATE SET count = daily_logins.count + 1</code>, which reads the table's own current value rather than a value the caller already knows — has a direct <code>ExecuteUpdate</code> shape too. Swap the second argument from a constant to a lambda:</p>
+<pre><code><span class="kw">await</span> context.Blogs
+    .Where(b =&gt; b.Rating &lt; <span class="dv">3</span>)
+    .ExecuteUpdateAsync(setters =&gt; setters.SetProperty(b =&gt; b.Rating, b =&gt; b.Rating + <span class="dv">1</span>));</code></pre>
+<p>Per Microsoft's own docs: "the second argument to <code>SetProperty</code> is now a lambda function, and not a constant as before. Its <code>b</code> parameter represents the Blog being updated; within that lambda, <code>b.Rating</code> thus contains the rating before any change occurred." That generates exactly the SQL you'd hand-write:</p>
+<pre><code><span class="kw">UPDATE</span> [b]
+<span class="kw">SET</span> [b].[Rating] = [b].[Rating] + <span class="dv">1</span>
+<span class="kw">FROM</span> [Blogs] <span class="kw">AS</span> [b]
+<span class="kw">WHERE</span> [b].[Rating] &lt; <span class="dv">3</span></code></pre>
+<p>Same move as Lesson 35's <code>count = count + 1</code>: the new value is computed by the database, from the database's own current row, in the same statement — no read-then-write round trip for a concurrent writer to land in between. <code>ExecuteUpdate</code> doesn't give you an insert-or-update in one call the way <code>ON CONFLICT</code> does (Lesson 149 already covered why not), but for rows that are known to exist, this is the same atomic-increment idea, ported.</p>
+<div class="callout"><strong>Frontend-habit trap:</strong> a frontend counter usually reads the current count into state, adds one, and sends the new total back — the kind of "read, modify, send" your own code already does. <code>SetProperty(b =&gt; b.Rating, b =&gt; b.Rating + 1)</code> never reads the value into .NET at all; the <code>+ 1</code> lambda is translated to SQL and evaluated by the database against whatever the row holds <em>at the moment the UPDATE runs</em>, not at the moment your code was written. There's no stale local copy to go stale.</div>
+
+<h2>2 · ExecuteUpdate skips SaveChanges's concurrency check — on purpose</h2>
+<p>Lesson 119 covered <code>SaveChanges()</code>'s automatic concurrency control: a <code>[ConcurrencyCheck]</code>/<code>[Timestamp]</code> token compared against the database on every write, throwing <code>DbUpdateConcurrencyException</code> on a mismatch. <code>ExecuteUpdate</code> bypasses the change tracker completely (Lesson 149), so none of that machinery runs. The docs are direct about it: "since <code>ExecuteUpdate</code> and <code>ExecuteDelete</code> do not interact with the change tracker, they cannot automatically apply concurrency control."</p>
+<p>That's not a silent gap, though — both methods hand back a plain fact you can check yourself: the number of rows actually affected. Fold the concurrency token into the <code>Where</code> clause, and a return value of zero means the row didn't match, usually because someone else changed it first:</p>
+<pre><code><span class="cm">// (id and concurrencyToken were read earlier, same as Lesson 119's read step)</span>
+<span class="kw">var</span> numUpdated = <span class="kw">await</span> context.Blogs
+    .Where(b =&gt; b.Id == id &amp;&amp; b.ConcurrencyToken == concurrencyToken)
+    .ExecuteUpdateAsync(setters =&gt; setters.SetProperty(b =&gt; b.Rating, b =&gt; b.Rating + <span class="dv">1</span>));
+
+<span class="kw">if</span> (numUpdated == <span class="dv">0</span>)
+{
+    <span class="kw">throw new</span> Exception(<span class="st">"Update failed!"</span>); <span class="cm">// token didn't match -- someone else wrote first</span>
+}</code></pre>
+<p>This is Lesson 33's exact Go pattern — <code>UPDATE ... WHERE id = $2 AND version = $3</code>, then check rows-affected — not Lesson 119's exception-based one. <code>ExecuteUpdate</code> never had the automatic token comparison to begin with, so there's no exception to catch; the caller writes the same <code>WHERE</code>-clause guard Lesson 33 wrote by hand in Go, and reads the return value instead of trusting the change tracker.</p>
+
+<table class="cmp">
+<thead><tr><th></th><th>SaveChanges (Lesson 119)</th><th>ExecuteUpdate (today)</th></tr></thead>
+<tbody>
+<tr><th>Concurrency check</th><td>automatic, from a configured token</td><td>none built in -- caller adds it to Where</td></tr>
+<tr><th>Signal on conflict</th><td><code>DbUpdateConcurrencyException</code> thrown</td><td>return value is <code>0</code> rows affected</td></tr>
+<tr><th>Shape of the guard</th><td>attribute on a property</td><td>hand-written <code>Where</code> clause, like Lesson 33's Go <code>WHERE ... AND version = $3</code></td></tr>
+</tbody>
+</table>
+
+<h2>Scope line</h2>
+<p>This lesson covers <code>SetProperty</code>'s two argument shapes (constant vs. a lambda referencing the row's current value), chaining multiple <code>SetProperty</code> calls in one <code>ExecuteUpdate</code>, and the manual rows-affected concurrency-check pattern the docs name as the replacement for <code>SaveChanges</code>'s automatic one. It does not cover referencing a related entity's navigation inside a <code>SetProperty</code> lambda (the docs' own "not currently supported directly, work around it with a <code>Select</code> projection first" case) or SQL Server's <code>MERGE</code> statement as that engine's own upsert equivalent — both remain open for a future lesson.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory, with no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="Per the docs, when SetProperty's second argument is a lambda, its parameter represents the row being updated, so referencing a property on it (b.Rating) reads that column's value before the change -- the database computes the new value from its own current row, in the same UPDATE statement.">
+    <p class="stem">In <code>SetProperty(b =&gt; b.Rating, b =&gt; b.Rating + 1)</code>, what does the second <code>b.Rating</code> mean?</p>
+    <button class="opt" data-ok>the row's current database value, read right before updating</button>
+    <button class="opt">the row's value from last night's scheduled backup copy</button>
+    <button class="opt">a completely different Blog row, chosen at random here</button>
+    <button class="opt">the value this exact property held at its creation</button>
+  </div>
+  <div class="q" data-why="The docs state ExecuteUpdate and ExecuteDelete do not interact with the change tracker at all, so SaveChanges's automatic concurrency-token comparison -- which depends on tracked original values -- never runs for them.">
+    <p class="stem">Why can't <code>ExecuteUpdate</code> apply <code>SaveChanges</code>'s own automatic concurrency check?</p>
+    <button class="opt" data-ok>it never touches the tracker that check actually needs</button>
+    <button class="opt">it always touches the tracker that check actually needs</button>
+    <button class="opt">concurrency tokens are only legal on read-only properties here</button>
+    <button class="opt">every configured database table already disables that exact check</button>
+  </div>
+  <div class="q" data-why="Both ExecuteUpdateAsync and ExecuteDeleteAsync return the number of rows the generated statement actually affected -- folding a concurrency token into the Where clause means a return value of zero signals that no row matched, typically because another writer already changed the token.">
+    <p class="stem">How does the docs' own workaround detect a lost concurrency race under <code>ExecuteUpdate</code>?</p>
+    <button class="opt" data-ok>checking that the returned affected-row count came back zero</button>
+    <button class="opt">checking that the returned affected-row count came back negative</button>
+    <button class="opt">catching the same exception that plain SaveChanges itself throws</button>
+    <button class="opt">comparing two full entity snapshots kept in application memory</button>
+  </div>
+  <div class="q" data-why="The docs show chaining additional SetProperty calls inside the same setters lambda to update more than one column -- for example setting IsVisible and Rating together -- which still generates a single UPDATE statement naming both columns, not two separate round trips.">
+    <p class="stem">How does <code>ExecuteUpdate</code> change two columns in one statement?</p>
+    <button class="opt" data-ok>chaining two SetProperty calls inside the same setters lambda</button>
+    <button class="opt">calling ExecuteUpdateAsync itself twice, one right after the other</button>
+    <button class="opt">wrapping two separate SaveChanges calls inside one transaction block</button>
+    <button class="opt">passing both column names into one combined SetProperty argument</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> <a href="https://learn.microsoft.com/en-us/ef/core/saving/execute-insert-update-delete">Microsoft Learn: ExecuteUpdate and ExecuteDelete — EF Core</a> — confirmed live via <code>WebFetch</code> before writing (the same page Lesson 149 cited; today's lesson covers its "Updating multiple properties," "Referencing the existing property value," and "Concurrency control and rows affected" sections, left open there). Lesson 35's own PostgreSQL Manual <code>ON CONFLICT</code> citation still covers the increment-on-write idea in full and isn't re-derived here; Lesson 119's own EF Core concurrency-handling citation still covers <code>SaveChanges</code>'s token-based check in full.</p>
+
+<p class="next">All new terms are in the <a href="../reference/glossary.html">glossary</a> — click any dotted term for a popup (English first, tiếng Việt second). <strong>Anything unclear? Ask your teacher</strong> — the agent that made this lesson. Ask in Vietnamese anytime; "tại sao" questions especially. Nếu chỗ nào chưa rõ, cứ hỏi lại bằng tiếng Việt cũng được.<br><br>
+<em>Next lesson:</em> open. Still no <code>lesson_completed</code>/quiz-outcome record exists for any lesson after 150 rounds — the honest next step remains a completion signal or a user-named track. Remaining candidates from Lesson 149's own list: the navigation/related-entity limitation inside <code>SetProperty</code> (today's "Scope line" named it, not shown), and SQL Server's <code>MERGE</code> statement as that engine's own upsert equivalent. HATEOAS (Lesson 97) and Go's <code>select</code>-statement arbitration / Lesson 49's dead-letter queues remain deferred, unchanged since no fresh grep sweep ran on them this round.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

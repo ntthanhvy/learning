@@ -298,6 +298,8 @@
       file: "lessons/0144-rename-axis.html" },
     { n: 145, date: "2026-12-01", title: "Series.replace() / DataFrame.replace(): value swap, not NaN-on-miss like .map()",
       file: "lessons/0145-replace.html" },
+    { n: 146, date: "2026-12-03", title: "Series.str.findall(): every match as a Python list, and the NaN-input vs zero-match trap",
+      file: "lessons/0146-str-findall.html" },
   ];
 
   const REFS = [

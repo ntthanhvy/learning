@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 78 · dbt hooks: a post-hook ANALYZE and an on-run-end audit log</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">Data Pipelines · Day 78 · ~20 min · 3 Dec 2026</p>
+<h1>dbt hooks: a post-hook ANALYZE and an on-run-end audit log</h1>
+<p class="byline">Today's tangible win: a <code>post-hook</code> on <code>fct_orders</code> that runs <code>ANALYZE</code> right after every build — so Postgres's query planner stats never go stale behind an incremental model's own back — plus a project-wide <code>on-run-end</code> hook that writes one row per <code>dbt build</code> invocation into a new <code>dbt_run_log</code> table: a tiny, queryable history of every run this project has ever done, built by dbt itself, with no new script.</p>
+
+<div class="callout"><strong>Before today — confirm Day 4's <code>fct_orders</code> actually exists as a table:</strong> today adds hooks around an existing model; it doesn't touch the model's own <code>select</code> at all.
+<pre><code>cd food_delivery_pipeline
+uv run --project ../dbt_env dbt build --select fct_orders
+docker compose exec -T postgres psql -U fdp -d fdp -c \
+  "SELECT table_type FROM information_schema.tables WHERE table_schema = 'dbt_dev' AND table_name = 'fct_orders';"</code></pre>
+Expected: the build reports <code>OK created sql incremental model dbt_dev.fct_orders</code>, and the query returns one row, <code>BASE TABLE</code>. If either is missing, finish Day 4 first — today assumes <code>fct_orders</code> already builds cleanly on its own.</div>
+
+<h2>1 · Everything so far has been about what a run builds. Today is about what happens around it.</h2>
+<p>Every dbt lesson since Day 2 has been a model: a <code>select</code>, a <code>config()</code>, a test. dbt has a second, smaller mechanism that isn't a model at all — <dfn data-en="raw SQL, configured in dbt_project.yml or a model's own config(), that dbt runs at a specific point around a build instead of as a model of its own -- pre-hook/post-hook run immediately before or after one specific model's own SQL, on-run-start/on-run-end run once each, before the first model and after the last one in a whole invocation" data-vn="giữ nguyên &quot;hook&quot; (trong dbt) — SQL thuần, khai báo trong dbt_project.yml hoặc config() của 1 model, dbt chạy nó tại 1 điểm cụ thể quanh lúc build thay vì coi nó là 1 model riêng -- pre-hook/post-hook chạy ngay trước/sau SQL của đúng 1 model, on-run-start/on-run-end chạy đúng 1 lần, trước model đầu tiên và sau model cuối cùng của cả lượt invocation">hooks</dfn>: plain SQL dbt runs at a fixed point around a build, not as a model with its own node in the DAG. <code>pre-hook</code>/<code>post-hook</code> attach to one specific model, running immediately before or after that model's own SQL. <code>on-run-start</code>/<code>on-run-end</code> attach to the whole invocation, running exactly once each — before the first model dbt touches, and after the last one, success or failure.</p>
+<p>Nothing about this is a new execution engine. A hook is Jinja-templated SQL, the same muscle Day 10's macros already used, sent to the database through the exact same connection dbt is already holding open for the surrounding build. The only new idea is <em>when</em> it runs, not <em>how</em>.</p>
+
+<h2>2 · Build: a <code>post-hook</code> that keeps Postgres's planner honest</h2>
+<p>Postgres decides how to run a query — sequential scan or index, hash join or merge join — using statistics about each table's data, refreshed by <code>ANALYZE</code>. Autovacuum eventually catches up on its own schedule, but right after an incremental model inserts a fresh batch of rows, those stats are momentarily stale by exactly that batch. Add a <code>post-hook</code> to <code>fct_orders</code>'s own <code>config()</code> block, so <code>ANALYZE</code> runs the moment the insert that created those rows finishes — not on autovacuum's schedule, on dbt's:</p>
+<pre><code><span class="cm">-- models/marts/fct_orders.sql -- add post-hook to the existing config() block, nothing else changes</span>
+{{
+    config(
+        materialized=<span class="str">'incremental'</span>,
+        unique_key=<span class="str">'order_id'</span>,
+        post_hook=<span class="str">"ANALYZE {{ this }}"</span>
+    )
+}}</code></pre>
+<p><code>{{ this }}</code> is the same relation reference Day 4's own quiz already named — "the table this model just built," resolved to <code>dbt_dev.fct_orders</code> at run time. A hook's SQL is compiled with the same Jinja context as the model it's attached to, so reusing <code>{{ this }}</code> here needs no new concept, only the already-familiar one applied one line later than usual.</p>
+<pre><code>uv run --project ../dbt_env dbt build --select fct_orders</code></pre>
+<p>Expected — the model result line is unchanged from Day 4's own shape, but a second line now follows it, <code>ANALYZE</code> running against the just-built table before the next model (if any) starts:</p>
+<pre><code>1 of 1 OK created sql incremental model dbt_dev.fct_orders ...... [INSERT 0 0 in 0.05s]
+1 of 1 OK hook: fct_orders.post-hook.0 .......................... [ANALYZE in 0.01s]</code></pre>
+
+<h2>3 · Build: <code>on-run-end</code>, a run history dbt writes about itself</h2>
+<p>A <code>post-hook</code> answers to one model. An <code>on-run-end</code> hook answers to the whole invocation, and it gets something no single model's hook does: <code>{{ results }}</code>, a list of every node dbt just ran this invocation, each with its own status. First, add the table it writes into. Create <code>models/marts/dbt_run_log.sql</code> as a plain seed-shaped table, materialized once and never rebuilt by a normal run — <code>schema.yml</code>-free, since this isn't data worth testing, just a log:</p>
+<pre><code><span class="cm">-- setup/create_run_log.sql -- run once by hand, not a dbt model</span>
+CREATE TABLE IF NOT EXISTS dbt_dev.dbt_run_log (
+    invocation_id uuid PRIMARY KEY,
+    finished_at   timestamptz NOT NULL,
+    model_count   integer NOT NULL
+);</code></pre>
+<pre><code>docker compose exec -T postgres psql -U fdp -d fdp -f setup/create_run_log.sql</code></pre>
+<p>Then add the hook itself to <code>dbt_project.yml</code>, at the top level — project-wide, not nested under <code>models:</code>, because it belongs to the invocation, not to any one model:</p>
+<pre><code><span class="cm"># dbt_project.yml -- add alongside the existing models: block, not inside it</span>
+on-run-end:
+  - <span class="str">"insert into {{ target.schema }}.dbt_run_log (invocation_id, finished_at, model_count)
+     values ('{{ invocation_id }}', now(), {{ results | length }})"</span></code></pre>
+<p><code>{{ target.schema }}</code> is Day 31's own target object, so the log lands in whichever schema the active <code>--target</code> actually writes to — <code>dbt_dev</code> today, <code>dbt_ci</code> under Day 15's workflow, with no hard-coded schema name to go stale the next time a target is added. <code>{{ invocation_id }}</code> is a UUID dbt generates fresh for every single command. <code>{{ results | length }}</code> is Jinja's own filter syntax counting the list — a plain node count, not a per-model pass/fail breakdown, which is today's real scope: one row per run, not one row per model per run.</p>
+<pre><code>uv run --project ../dbt_env dbt build</code></pre>
+<p>Expected — the usual full build output, with one new line after everything else finishes:</p>
+<pre><code>Running 1 on-run-end hook
+1 of 1 OK hook: on-run-end.0 ..................................... [INSERT 0 1 in 0.02s]
+
+Finished running ... in 0.84s.</code></pre>
+<pre><code>docker compose exec -T postgres psql -U fdp -d fdp -c \
+  "SELECT model_count FROM dbt_dev.dbt_run_log ORDER BY finished_at DESC LIMIT 1;"</code></pre>
+<p>Expected — the row count of every model, test and hook this one invocation actually ran, matching whatever your project currently builds (8 nodes as of Day 4's count, more by now):</p>
+<pre><code> model_count
+-------------
+          XX
+(1 row)</code></pre>
+<p>Commit the updated <code>models/marts/fct_orders.sql</code>, <code>dbt_project.yml</code>, and <code>setup/create_run_log.sql</code>.</p>
+
+<div class="callout"><strong>Say this part out loud too — why <code>on-run-end</code> runs even on failure, and what that means for the insert above:</strong> dbt documents <code>on-run-end</code> as running after the last node, <em>whether or not the run succeeded</em> — the same unconditional-cleanup shape a Python <code>finally</code> block has, a concept already owned by <code>python/</code> and only named here as a bridge, not re-taught. Tonight's hook logs <code>model_count</code> as "how many nodes dbt attempted," not "how many succeeded" — <code>{{ results }}</code> actually carries each node's own <code>status</code> field too, so a sharper version of this log (one that records how many nodes failed, not just how many ran) is a real, named, one-line follow-up, not built today.</div>
+
+<div class="interview">
+<p><strong>Q: "What's a dbt hook, and when would you reach for one instead of a model?"</strong> A strong answer, out loud: <em>"A hook is plain SQL dbt runs at a fixed point around a build — pre-hook and post-hook around one specific model, on-run-start and on-run-end around the whole invocation — rather than a model with its own node in the DAG. I reach for one when the thing I need isn't really data a downstream model should ref() at all, it's an operational side effect of the build itself. A post-hook running ANALYZE after an incremental model inserts a fresh batch keeps the query planner's stats current without waiting on autovacuum's own schedule. An on-run-end hook writing one row to an audit table every time dbt build runs gives me a run history for free, using the same connection dbt already has open, with no separate script watching the process. If what I actually wanted was a table other models could depend on, I'd write a model instead — a hook's job is a side effect around the build, not a DAG node in it."</em> The signal: drawing the line at "is this data a model should own, or an operational side effect of the build" rather than reaching for a hook just because it's less ceremony than a model.</p>
+</div>
+
+<h2>Scope line</h2>
+<p>This lesson covers <code>pre-hook</code>/<code>post-hook</code> on one model (<code>fct_orders</code>'s <code>ANALYZE</code>) and project-wide <code>on-run-end</code> (the <code>dbt_run_log</code> insert) as dbt's mechanism for operational side effects around a build, distinct from a model's own DAG node. It does not build <code>on-run-start</code> (today's two hooks cover the "after" half of the mechanism; "before," the same syntax one keyword earlier, is a direct transfer, not new mechanism), does not record per-node pass/fail detail from <code>{{ results }}</code> beyond a plain count (named honestly above as a real follow-up), and does not make <code>dbt_run_log</code> a tested or <code>ref()</code>-able model — it is deliberately a plain table a hook writes to directly, since giving it a <code>schema.yml</code> and tests would make it a model doing a hook's job. No pandas, no Python-language teaching, no API/idempotency re-derivation — today's only new code is dbt YAML and Jinja-templated SQL, the same two languages every dbt lesson since Day 2 has used.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory — no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="A pre-hook or post-hook attaches to exactly one model, running immediately before or after that model's own SQL. on-run-start and on-run-end attach to the whole invocation instead, running exactly once each regardless of how many models the build touches -- before the first node and after the last one.">
+    <p class="stem">What is the real difference between <code>pre-hook</code>/<code>post-hook</code> and <code>on-run-start</code>/<code>on-run-end</code>?</p>
+    <button class="opt" data-ok>one attaches to a model, the other to the invocation</button>
+    <button class="opt">one runs real SQL, the other only runs Jinja logic</button>
+    <button class="opt">one needs a database, the other never touches a table</button>
+  </div>
+  <div class="q" data-why="Hooks are not a new execution mechanism -- a hook's SQL is compiled with the same Jinja context as the model or invocation it's attached to, and sent through the exact same database connection dbt already holds open for the surrounding build. {{ this }} resolves the same way inside a post-hook as it would anywhere else in that model's own compiled SQL.">
+    <p class="stem">Why does <code>{{ this }}</code> work inside <code>fct_orders</code>'s own <code>post-hook</code> with no extra setup?</p>
+    <button class="opt" data-ok>a hook shares its own model's compiled Jinja context</button>
+    <button class="opt">post-hook always refers to the most recently built model</button>
+    <button class="opt">this is a hard-coded alias dbt reserves for hooks</button>
+  </div>
+  <div class="q" data-why="dbt documents on-run-end as running after the last node whether or not the run actually succeeded -- the same unconditional shape a Python finally block has. Today's hook logs {{ results | length }}, which counts every node dbt attempted this invocation, not how many of them actually passed -- {{ results }} does carry each node's own status individually, which today's hook doesn't read, named as a real follow-up.">
+    <p class="stem">What does today's <code>dbt_run_log</code> row actually count, as built?</p>
+    <button class="opt" data-ok>every node attempted this run, not how many passed</button>
+    <button class="opt">only the nodes that failed during that invocation, period</button>
+    <button class="opt">only the nodes that are models, not any tests</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> dbt Labs' <a href="https://docs.getdbt.com/docs/build/hooks-operations">Hooks and operations</a> doc, a new primary source for this course — not previously cited in <code>RESOURCES.md</code>. It documents the exact unconditional-after-last-node timing of <code>on-run-end</code> this lesson's callout leans on, and the full list of Jinja variables (<code>results</code>, <code>invocation_id</code>, <code>target</code>) available inside one.</p>
+
+<p class="next">New terms today are added to the <a href="../reference/glossary.html">glossary</a> under Day 78.<br>
+<strong>Next up:</strong> this round picked a genuinely untouched dbt mechanism — hooks appear nowhere in any of the prior 77 lessons, and <code>RESOURCES.md</code>'s dbt section had no citation for them until today. Left open and named again: <code>on-run-start</code> as a direct syntax transfer from today's <code>on-run-end</code>, reading <code>{{ results }}</code>'s own per-node <code>status</code> field for a real pass/fail breakdown instead of a plain count, Day 73's <code>map_index_template</code>-from-return-value follow-up, Day 77's <code>replay_dead_letters.py</code> exit-code gap, and Day 70's dbt composite-key constraint (still blocked — no table in this project has a genuine composite natural key). The <code>airflow db migrate</code>/<code>airflow dags test</code> approval-gate block remains the standing, unresolved environment limitation (now forty-four rounds, 35-78) — still worth a human granting it once. With today's round, dbt got the fresh-topic attention Day 77 itself called for; a future round's gap-scan should weigh Kafka or Airflow next, or whichever named follow-up or learner signal turns up first.<br><br>
+💬 Anything unclear — why a hook beats a model for this, or where the run-log's missing pass/fail detail should actually go? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

@@ -9067,3 +9067,80 @@ along the Phase 2 spine, adapted to the learning records.
   round's gap-scan should weigh a fresh dbt pick next, or whichever named
   follow-up or learner signal turns up first, rather than assuming any one of
   the three by default.
+- 2026-12-03: **Day 78, dbt hooks: a post-hook ANALYZE and an on-run-end audit
+  log.** Day 77 itself named the next pick as "a fresh dbt pick" since dbt
+  hadn't had attention in two rounds. Rather than guess, delegated a targeted
+  sub-agent to read `PLAN.md`'s 2a spine, `RESOURCES.md`'s dbt section and
+  every dbt lesson title in `assets/nav.js` (28 prior dbt lessons) looking for
+  a genuinely untouched angle, with an explicit list of everything already
+  covered (sources/staging, tests, marts/incremental, snapshots including
+  both the hard-delete and missed-intermediate-change gaps, Jinja/macros,
+  dbt_utils via three separate dedicated lessons — `generate_surrogate_key`
+  on Day 11, `date_spine` on Day 36, `generate_series` on Day 48 plus two
+  reuses for city/restaurant/courier histograms, unit tests, docs/exposures/
+  contracts/versions, CI, environments/schema naming, test severity, seeds
+  vs sources, custom generic tests, node selection in full, and `dbt retry`).
+  Nearly picked `generate_surrogate_key` as a gap before checking — it was
+  already built on Day 11 for `mart_delivery_sla`'s `sla_key`, so that would
+  have been a real duplicate; caught by re-reading Day 11 and Day 10's own
+  "next up" line directly before committing to a topic. The sub-agent's
+  actual recommendation, hooks (`pre-hook`/`post-hook`/`on-run-start`/
+  `on-run-end`), checked out independently: grepped all 77 lesson bodies for
+  "pre-hook", "post-hook", "on-run-start", "on-run-end" and found zero
+  matches anywhere, and `RESOURCES.md`'s "Knowledge — dbt (deep)" section has
+  no citation for dbt's Hooks and operations doc at all — a genuinely new
+  primary source, not a reused one. Built two hooks against the real
+  project's own `fct_orders` (Day 4's incremental mart): a `post-hook`
+  running `ANALYZE {{ this }}` after every build, and a project-wide
+  `on-run-end` hook inserting one row into a new `dbt_run_log` table per
+  invocation, using `{{ target.schema }}` (Day 31's own target object),
+  `{{ invocation_id }}` and `{{ results | length }}`. Verified both hook
+  snippets with a real `dbt parse --profiles-dir .` against a scratch
+  project laid out exactly per this file's own convention (`dbt_project.yml`
+  + `profiles.yml` pointing at an unreachable `localhost:5432` + a minimal
+  `fct_orders.sql`): first pass with just the `on-run-end` hook parsed
+  clean, then a second pass adding the `post_hook` config to `fct_orders.sql`
+  itself also parsed clean — zero "Error" in either run's output (confirmed
+  by eye, not by exit code, per this file's own warning that dbt exits 0
+  through a pipe regardless). Separately confirmed `dbt compile` (not
+  `dbt parse`) is the step that actually needs a live connection, by running
+  it against the same scratch project and getting a clean `Connection
+  refused` rather than any Jinja/YAML error — useful confirmation that
+  `parse` really is the no-database check this file documents it as, not an
+  accidental pass. Quiz word counts verified with a small standalone Python
+  script (regex-splitting each question block on its own `data-why=`
+  attribute, extracting every `<button class="opt">`'s text) run via `uv run
+  python3`; first draft came up uneven on all three questions (8/10/9,
+  9/9/10, 9/9/10 across two edit passes) before reaching a clean 10/10/10,
+  9/9/9, 9/9/9 split. HTML tag balance checked the same way (`div` 7/7, `p`
+  21/21, `pre` 11/11, `code` 95/95, `h1` 1/1, `h2` 6/6, `button` 9/9, `script`
+  3/3, `em` 4/4, `strong` 5/5, `a` 2/2, `span` 7/7, `table`/`tr`/`td`/`th` all
+  0/0 since today's lesson has none) and a bare-`&` regex scan (zero found).
+  One new glossary term, "hook (dbt)", added under a new Day 78 heading,
+  after checking the glossary had no existing entry for "hook", "pre-hook",
+  "post-hook" or "on-run-end" — the glossary jumps straight from Day 75 to
+  Day 78 since Days 76 and 77 each added no new term, already true before
+  today. `node --check` clean on `nav.js` after appending the `n: 78` entry
+  right after `n: 77`, dated 2026-12-03. Did not touch `RESOURCES.md` — the
+  new Hooks and operations citation is recorded here instead, since this
+  round's task scope named only lessons/glossary/nav.js as writable; a future
+  round should fold it into `RESOURCES.md`'s "Knowledge — dbt (deep)" section
+  under the existing citation style. Deleted both scratch verify directories
+  and the standalone Python check scripts afterward. `dataeng/learning-records/`
+  was not touched — today's pick came from Day 77's own named next-step plus
+  an independent gap-scan, not a new durable fact about the learner distinct
+  from the single 2026-09-14 baseline record on file.
+  **Next up:** this round gave dbt the fresh-topic attention Day 77 itself
+  called for, with a genuinely new primary source (Hooks and operations) not
+  previously cited anywhere in `RESOURCES.md`. Left open and named again:
+  `on-run-start` as a direct syntax transfer from today's `on-run-end`,
+  reading `{{ results }}`'s own per-node `status` field for a real pass/fail
+  breakdown instead of a plain count, Day 73's `map_index_template`-from-
+  return-value half, Day 77's `replay_dead_letters.py` exit-code gap, Day
+  70's dbt composite-key constraint (still blocked), and folding today's new
+  RESOURCES.md citation into that file properly. The `airflow db migrate`/
+  `airflow dags test` approval-gate block remains the standing, unresolved
+  environment limitation (now forty-four rounds, 35-78) — still worth a
+  human granting it once. A future round's gap-scan should weigh Kafka or
+  Airflow next, or whichever named follow-up or learner signal turns up
+  first, rather than assuming dbt again by default.

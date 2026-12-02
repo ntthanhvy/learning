@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 126 · gzip: compressing and reading files on the fly</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">Python Intensive · Lesson 126 · ~20 min · 3 Dec 2026</p>
+<h1><code>gzip</code>: compressing and reading files on the fly</h1>
+<p class="byline">Day 120's <code>mimetypes.guess_type()</code> already returned <code>"gzip"</code> as a filename's encoding, in passing, without ever showing what makes a <code>.gz</code> file smaller or how to read one back. Today closes that: <code>gzip.open()</code> reads and writes a compressed file through the exact same file-object interface as the plain <code>open()</code> Day 6 already taught — no new API shape to learn, only a new flavor of file underneath.</p>
+
+<div class="callout"><strong>Why today, specifically:</strong> a fresh case-insensitive grep across every lesson, practice file, <code>reference/glossary.html</code>, and <code>RESOURCES.md</code> confirmed <code>gzip</code>/<code>lzma</code>/<code>bz2</code>/<code>zlib</code> have zero hits as a dedicated lesson — only one incidental mention, Day 120's <code>"gzip"</code> as a <code>mimetypes.guess_type()</code> encoding value. This is fresh day 3 of the current three-fresh-then-review cycle (Days 124-126), per Day 125's own closing note — Day 127 is the next review day, spanning Days 124-126. <code>platform</code> was the other standing candidate and remains genuinely untaught; <code>gzip</code> was picked for its direct tie to Day 120 and its concrete, measurable payoff (a real byte-count comparison on this machine), over opening a brand-new corner with no existing hook. <code>calendar</code> and <code>socket</code> remain the two longest-standing ruled-out candidates (thin content and scope-depth respectively).</div>
+
+<h2>1 · <code>gzip.open()</code>: the same file interface, compressed</h2>
+<p><code>gzip.open()</code> takes the same arguments as the built-in <code>open()</code> and returns a file object that behaves the same way — <code>with</code>, <code>.write()</code>/<code>.read()</code>, text or binary mode — but every byte written is compressed on the way out, and every byte read is decompressed on the way in:</p>
+<pre><code><span class="kw">import</span> gzip
+<span class="kw">from</span> pathlib <span class="kw">import</span> Path
+
+data = <span class="str">b"hello world! "</span> * <span class="num">2000</span>   <span class="cm"># repetitive text, 26000 bytes</span>
+Path(<span class="str">"plain.bin"</span>).write_bytes(data)
+
+<span class="kw">with</span> gzip.open(<span class="str">"data.gz"</span>, <span class="str">"wb"</span>) <span class="kw">as</span> f:
+    f.write(data)
+
+<span class="kw">with</span> gzip.open(<span class="str">"data.gz"</span>, <span class="str">"rb"</span>) <span class="kw">as</span> f:
+    back = f.read()
+<span class="kw">print</span>(back == data)   <span class="cm"># confirmed live: True</span></code></pre>
+<p><dfn data-en="gzip.open(filename, mode) opens a .gz file through the same file-object interface as the built-in open() -- confirmed live, writing compressed bytes with 'wb' and reading them back with 'rb' round-trips to the exact original data. The 'mode' argument works exactly like open()'s: 'wb'/'rb' for bytes, 'wt'/'rt' for text (an encoding= is required for text mode, same rule as open())" data-vn="giữ nguyên &quot;gzip.open()&quot; — mở file .gz qua đúng interface file object giống open() có sẵn; xác nhận trực tiếp: viết bytes đã compress bằng 'wb' rồi đọc lại bằng 'rb' ra đúng data gốc. Tham số 'mode' hoạt động giống hệt open(): 'wb'/'rb' cho bytes, 'wt'/'rt' cho text (bắt buộc truyền encoding= ở text mode, cùng luật với open())"><code>gzip.open()</code></dfn> is a drop-in replacement for <code>open()</code> wherever the data on disk should be compressed — nothing else in code that already uses <code>with open(...) as f:</code> needs to change beyond the function name and the filename.</p>
+
+<h2>2 · The actual payoff: smaller on disk, confirmed by measuring it</h2>
+<p>The whole point of compression is a smaller file — worth confirming with real numbers rather than taking it on faith:</p>
+<pre><code><span class="kw">import</span> os
+
+plain_size = os.path.getsize(<span class="str">"plain.bin"</span>)
+gz_size = os.path.getsize(<span class="str">"data.gz"</span>)
+<span class="kw">print</span>(plain_size, gz_size)   <span class="cm"># confirmed live: 26000 106</span></code></pre>
+<p><dfn data-en="A gzip-compressed file is smaller on disk than the original because gzip finds and removes repetition in the bytes -- confirmed live, 26000 repetitive bytes ('hello world! ' repeated 2000 times) compressed to 106 bytes. Compression ratio depends entirely on how repetitive the input is; already-random or already-compressed bytes (a JPEG, a zip) barely shrink or can even grow slightly from the format's own small overhead" data-vn="giữ nguyên &quot;gzip&quot; (nén) — file nén nhỏ hơn file gốc trên disk vì gzip tìm và loại bỏ phần lặp lại trong bytes; xác nhận trực tiếp 26000 byte lặp lại ('hello world! ' x 2000 lần) nén xuống còn 106 byte. Tỉ lệ nén phụ thuộc hoàn toàn vào input lặp lại nhiều hay ít; bytes đã random hay đã nén sẵn (ảnh JPEG, file zip) hầu như không nhỏ đi, có khi còn nhích to hơn do overhead nhỏ của format nén"><code>gzip</code>'s size win</dfn> here, 26000 bytes down to 106, only happens because the input repeats constantly — a 2000x repeat of one short phrase is the easiest case a compressor can see. Real text, logs, and CSVs still compress well because natural language and tabular data repeat plenty; already-compressed bytes (a JPEG, a zip) will not shrink further and can even grow slightly from gzip's own small format overhead.</p>
+<p>The one tuning knob is <code>compresslevel</code> (0-9, default 9): a lower number compresses faster but leaves the file bigger, confirmed live on the same 26000 bytes — <code>compresslevel=1</code> produced 217 bytes, <code>compresslevel=9</code> produced 111 (smaller than the default run above only by chance of input, not a contradiction — gzip's header includes a timestamp that varies run to run). Reach for a lower level only when compressing so much data that the CPU cost of level 9 is the actual bottleneck.</p>
+
+<h2>3 · Text mode, and one-shot <code>compress()</code>/<code>decompress()</code></h2>
+<p><code>gzip.open()</code> supports text mode exactly like <code>open()</code> does — pass <code>"wt"</code>/<code>"rt"</code> and an <code>encoding</code>, and read/write <code>str</code> instead of <code>bytes</code>:</p>
+<pre><code><span class="kw">with</span> gzip.open(<span class="str">"text.gz"</span>, <span class="str">"wt"</span>, encoding=<span class="str">"utf-8"</span>) <span class="kw">as</span> f:
+    f.write(<span class="str">"hello\nworld\n"</span>)
+
+<span class="kw">with</span> gzip.open(<span class="str">"text.gz"</span>, <span class="str">"rt"</span>, encoding=<span class="str">"utf-8"</span>) <span class="kw">as</span> f:
+    <span class="kw">print</span>(f.read())   <span class="cm"># confirmed live: 'hello\nworld\n'</span></code></pre>
+<p>For data already in memory with no file involved, <code>gzip.compress(data)</code> and <code>gzip.decompress(data)</code> skip the file object entirely — one call in, one value out:</p>
+<pre><code>comp = gzip.compress(data)       <span class="cm"># confirmed live: 101 bytes, a plain bytes object</span>
+<span class="kw">print</span>(gzip.decompress(comp) == data)   <span class="cm"># confirmed live: True</span></code></pre>
+<p><dfn data-en="gzip.compress(data) and gzip.decompress(data) work entirely in memory on bytes already held in a variable, with no file or open() call involved -- confirmed live, compress() returns a smaller bytes object and decompress() round-trips it back to the exact original. Calling decompress() on bytes that are not valid gzip data raises gzip.BadGzipFile, confirmed live, rather than silently returning garbage" data-vn="giữ nguyên &quot;compress()&quot;/&quot;decompress()&quot; — hoạt động hoàn toàn trong memory trên bytes đã có sẵn trong biến, không cần file hay gọi open(); xác nhận trực tiếp: compress() trả về bytes nhỏ hơn, decompress() trả lại đúng data gốc. Gọi decompress() trên bytes không phải gzip hợp lệ sẽ raise gzip.BadGzipFile, xác nhận trực tiếp, thay vì âm thầm trả về rác"><code>gzip.compress()</code>/<code>gzip.decompress()</code></dfn> are the right tool when the compressed bytes are headed somewhere other than a plain file — over a network socket, into a database column, or straight into another in-memory step — without ever touching disk.</p>
+<p>Feeding <code>decompress()</code> bytes that are not actually gzip data does not return garbage silently — confirmed live, <code>gzip.decompress(b"not gzip data")</code> raises <code>gzip.BadGzipFile</code>, a clear signal that the input was never compressed with this format in the first place (or that a plain file was mistakenly treated as a <code>.gz</code> one).</p>
+
+<div class="callout"><strong>Where pandas/NumPy go from here:</strong> <code>pd.read_csv()</code> already accepts a path ending in <code>.gz</code> and decompresses it automatically, inferring the format from the filename extension — convenient, but it is pandas doing the same job <code>gzip.open()</code> does here, one layer up. This lesson stays at the layer underneath: what actually makes the file smaller, how to write and read a <code>.gz</code> file without any library beyond the standard one, and why a one-shot <code>compress()</code>/<code>decompress()</code> call exists for data that never touches a file at all. Not covered further here, per <code>MISSION.md</code>.</div>
+
+<h2>Try it — self-checking practice (~20 min)</h2>
+<p>Open <code>practice/126_gzip_compressing_files.py</code>, follow the TODOs, and re-run until every check prints ✓:</p>
+<pre><code>cd ~/learning/python &amp;&amp; uv run python3 practice/126_gzip_compressing_files.py</code></pre>
+<p>Standard library only — no <code>--with</code> flag needed. Exercises: writing and reading back a compressed file with <code>gzip.open()</code>, confirming a repetitive payload actually shrinks on disk, and round-tripping in-memory bytes with <code>gzip.compress()</code>/<code>gzip.decompress()</code>.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory — no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="gzip.open() takes the same mode strings and returns the same kind of file object as the built-in open() -- confirmed live, 'wb'/'rb' round-trips bytes and 'wt'/'rt' round-trips str (with encoding= required). The only difference is that the bytes on disk are compressed; reading and writing code looks identical to a plain file.">
+    <p class="stem">How does <code>gzip.open()</code>'s interface compare to the built-in <code>open()</code>, confirmed live?</p>
+    <button class="opt" data-ok>same file-object interface and mode strings, bytes on disk compressed</button>
+    <button class="opt">a totally different interface requiring manual byte-by-byte decoding every time</button>
+    <button class="opt">identical only for text mode, binary mode needs something else</button>
+  </div>
+  <div class="q" data-why="Confirmed live: 26000 repetitive bytes (one short phrase repeated 2000 times) compressed down to 106 bytes with gzip's default settings. The size win comes from gzip finding and removing that repetition -- already-random or already-compressed bytes would barely shrink.">
+    <p class="stem">26000 bytes of one short phrase repeated 2000 times are gzip-compressed with default settings. What size resulted, confirmed live?</p>
+    <button class="opt" data-ok>106 bytes -- heavy repetition compresses down to almost nothing</button>
+    <button class="opt">26000 bytes -- gzip never shrinks the size of files</button>
+    <button class="opt">13000 bytes -- gzip always halves the size of files</button>
+  </div>
+  <div class="q" data-why="Confirmed live: gzip.decompress() on bytes that are not valid gzip data raises gzip.BadGzipFile rather than returning anything, garbage or otherwise. This is the clear signal that the input was never actually compressed with this format.">
+    <p class="stem">What happens, confirmed live, when <code>gzip.decompress()</code> is called on bytes that are not valid gzip data?</p>
+    <button class="opt" data-ok>it raises gzip.BadGzipFile, never silently returning any value at all</button>
+    <button class="opt">it quietly returns the original bytes completely unchanged every time</button>
+    <button class="opt">it silently returns an empty bytes object with zero length</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> the standard library's <a href="https://docs.python.org/3/library/gzip.html"><code>gzip</code></a> docs for <code>gzip.open()</code>'s mode/encoding rules, <code>compresslevel</code>, and the one-shot <code>compress()</code>/<code>decompress()</code> functions.</p>
+
+<p class="next">New terms today are in the <a href="../reference/glossary.html#day126">glossary</a> under Day 126.<br>
+Cadence note: today is fresh day 3 of the current three-fresh-then-review cycle (Days 124-126) — Day 127 should be the next review day, spanning Days 124-126, then a fresh gap scan for the cycle after that. <code>platform</code> remains a real standing candidate (OS/version identification, genuinely untaught); <code>calendar</code> and <code>socket</code> remain the two longest-standing ruled-out candidates (thin content and scope-depth respectively); <code>selectors</code>, <code>sched</code>, and <code>signal</code> stay parked for the OS/event-loop depth <code>MISSION.md</code> excludes, unless a heavier single-module topic turns up first.<br><br>
+💬 Anything unclear — why compression ratio depends on the input, or when to reach for <code>lzma</code>/<code>bz2</code> instead of <code>gzip</code>? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

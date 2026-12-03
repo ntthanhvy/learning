@@ -91,6 +91,7 @@
     { n: 76, date: "2026-11-30", title: "dbt snapshots: the change a scheduled run can never see", file: "lessons/0076-dbt-snapshot-missed-intermediate-change.html" },
     { n: 77, date: "2026-12-01", title: "Scheduling Day 62's dead-letter replay: the second DAG slot that finally exists", file: "lessons/0077-airflow-dead-letter-replay-schedule.html" },
     { n: 78, date: "2026-12-03", title: "dbt hooks: a post-hook ANALYZE and an on-run-end audit log", file: "lessons/0078-dbt-hooks-analyze-and-run-log.html" },
+    { n: 79, date: "2026-12-04", title: "map_index_template from a return value: why xcom_pull on yourself reads None", file: "lessons/0079-airflow-map-index-template-xcom-pull-timing.html" },
   ];
 
   const REFS = [

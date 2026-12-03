@@ -308,6 +308,8 @@
       file: "lessons/0149-upsert-efcore-executeupdate.html" },
     { n: 150, date: "2026-12-03", title: "ExecuteUpdate's increment trick, and its own concurrency check",
       file: "lessons/0150-efcore-executeupdate-setproperty-increment.html" },
+    { n: 151, date: "2026-12-04", title: "ExecuteUpdate can't see navigations -- so route around it with Select",
+      file: "lessons/0151-efcore-executeupdate-navigations-select-projection.html" },
   ];
 
   const REFS = [

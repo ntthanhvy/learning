@@ -300,6 +300,8 @@
       file: "lessons/0145-replace.html" },
     { n: 146, date: "2026-12-03", title: "Series.str.findall(): every match as a Python list, and the NaN-input vs zero-match trap",
       file: "lessons/0146-str-findall.html" },
+    { n: 147, date: "2026-12-04", title: "Series.truncate() / DataFrame.truncate(): label-range slicing that refuses an unsorted index, where .loc[] silently doesn't",
+      file: "lessons/0147-truncate.html" },
   ];
 
   const REFS = [

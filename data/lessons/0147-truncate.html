@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 147 · Series.truncate() / DataFrame.truncate(): label-range slicing that refuses an unsorted index, where .loc[] silently doesn't</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">Data Wrangling · Lesson 147 · ~20 min · 4 Dec 2026</p>
+<h1>Series.truncate() / DataFrame.truncate(): label-range slicing that refuses an unsorted index, where .loc[] silently doesn't</h1>
+<p class="byline">Lesson 144's own fresh scan named <code>.truncate(</code> in its checked-and-covered batch, but only as a one-word mention inside that scan sentence — it was never actually built as its own topic. Grepped every lesson body, every practice file, and the glossary case-insensitively for <code>truncate</code>: zero real hits anywhere in Lessons 1-146 beyond that one scan mention. The exact "named once, never built" shape this course has hit before with <code>query()</code>, <code>.replace()</code>, and <code>str.findall()</code>. Built it today, confirmed directly (pandas 3.1.2).</p>
+
+<h2>1 · truncate() slices by LABEL range, inclusive on both ends — the sorted-index version of .loc[]</h2>
+<p>Confirmed directly, <dfn data-en="a Series/DataFrame method that keeps only the rows (or, with axis=1, columns) whose index label falls within a given before=/after= range, both ends inclusive -- the same label-range idea as .loc[a:b] slicing, except it actively checks that the index is sorted first and raises ValueError immediately if it isn't, rather than silently slicing an unsorted index incorrectly" data-vn="method của Series/DataFrame giữ lại các hàng (hoặc cột, nếu axis=1) có nhãn (label) nằm trong khoảng before=/after=, CẢ 2 ĐẦU đều được giữ (inclusive) -- cùng kiểu cắt theo label như .loc[a:b], nhưng có thêm bước kiểm tra index đã SẮP XẾP (sorted) hay chưa, báo lỗi ValueError ngay nếu chưa, không âm thầm cắt sai như .loc[]">.truncate()</dfn>'s <code>before=</code>/<code>after=</code> keep only the rows whose index label falls between the two boundaries, both ends <strong>included</strong> — the same inclusive-on-both-ends rule as label-based <code>.loc[a:b]</code> slicing (not Python's own exclusive-stop slicing):</p>
+<pre><code>s = pd.Series(<span class="kw">range</span>(<span class="num">5</span>), index=[<span class="num">10</span>, <span class="num">20</span>, <span class="num">30</span>, <span class="num">40</span>, <span class="num">50</span>])
+
+s.truncate(before=<span class="num">20</span>, after=<span class="num">40</span>)
+<span class="cm">-- 20    1
+-- 30    2
+-- 40    3     &lt;- confirmed: label 40 itself IS included, same as .loc[20:40]
+-- dtype: int64</span>
+
+s.truncate(before=<span class="num">15</span>, after=<span class="num">45</span>)   <span class="cm"># boundaries don't need to exist exactly in the index</span>
+<span class="cm">-- 20    1
+-- 30    2
+-- 40    3     &lt;- confirmed: identical result, nearest labels inside the range survive
+-- dtype: int64</span></code></pre>
+<p>Confirmed directly, leaving either side out keeps everything on that side — <code>s.truncate(before=20)</code> keeps labels 20 through the end, <code>s.truncate(after=40)</code> keeps the start through 40, and calling it with no arguments at all is a harmless no-op returning the whole thing unchanged.</p>
+
+<h2>2 · The real trap: truncate() demands a sorted index and refuses outright — .loc[] on the same unsorted data silently returns a wrong-looking-plausible answer instead</h2>
+<p>Confirmed directly, this is the sharp part. <code>.loc[]</code> range slicing (Lesson 33) is documented to need a sorted index to behave correctly, but it does not enforce that — it quietly does <em>something</em> and hands back a result that looks like a real answer. <code>truncate()</code> enforces the identical sorted-index requirement, but it enforces it with a loud, immediate <code>ValueError</code> instead of guessing:</p>
+<pre><code>log = pd.Series(
+    [<span class="num">100</span>, <span class="num">200</span>, <span class="num">300</span>, <span class="num">400</span>, <span class="num">150</span>],
+    index=[<span class="str">"2024-01-03"</span>, <span class="str">"2024-01-01"</span>, <span class="str">"2024-01-04"</span>, <span class="str">"2024-01-05"</span>, <span class="str">"2024-01-02"</span>],
+)
+log.index.is_monotonic_increasing   <span class="cm"># False -- confirmed, the dates arrived out of order</span>
+
+log.loc[<span class="str">"2024-01-02"</span>:<span class="str">"2024-01-04"</span>]
+<span class="cm">-- Series([], dtype: int64)   &lt;- confirmed: EMPTY. No error. Looks like "no data in that range" -- it's wrong.</span>
+
+log.truncate(before=<span class="str">"2024-01-02"</span>, after=<span class="str">"2024-01-04"</span>)
+<span class="cm">-- ValueError: truncate requires a sorted index   &lt;- confirmed: loud, immediate, correct refusal</span></code></pre>
+<div class="callout">
+<p><strong>Confirmed directly, why this is the sharp part:</strong> three rows (Jan 02, 03, 04 — values 150, 100, 300) genuinely belong in that range. <code>.loc[]</code> does not raise, does not warn, and returns an empty <code>Series</code> that reads exactly like a legitimate "no rows in this window" result — the same <strong>silent, confidently wrong answer</strong> failure mode this course has flagged repeatedly (Lesson 41's <code>.astype()</code>, Lesson 145's <code>.replace()</code> int-to-float upcast, Lesson 142's <code>np.ptp()</code> overflow). <code>truncate()</code> is the rare method in this course that <strong>refuses instead of guessing</strong> on the exact same bad input — confirmed directly, calling <code>.sort_index()</code> first (Lesson 31) fixes both calls identically, each then correctly returning the same 3 rows.</p>
+</div>
+
+<h2>3 · truncate() also understands descending-sorted order, and still rejects before &gt; after</h2>
+<p>Confirmed directly, "sorted" doesn't mean only ascending — a fully descending index (<code>[50, 40, 30, 20, 10]</code>) is accepted too, since it is still monotonic, just decreasing:</p>
+<pre><code>s_desc = pd.Series([<span class="num">5</span>, <span class="num">4</span>, <span class="num">3</span>, <span class="num">2</span>, <span class="num">1</span>], index=[<span class="num">50</span>, <span class="num">40</span>, <span class="num">30</span>, <span class="num">20</span>, <span class="num">10</span>])
+s_desc.truncate(before=<span class="num">20</span>, after=<span class="num">40</span>)
+<span class="cm">-- 40    2
+-- 30    3
+-- 20    4     &lt;- confirmed: works fine, descending order is still "sorted"
+-- dtype: int64</span>
+
+s.truncate(before=<span class="num">40</span>, after=<span class="num">20</span>)   <span class="cm"># boundaries swapped on the ASCENDING Series from Section 1</span>
+<span class="cm">-- ValueError: Truncate: 40 must be after 20   &lt;- confirmed: a second, independent guard</span></code></pre>
+<p>Confirmed directly, this is a separate check from the sorted-index guard — it fires even on a perfectly sorted index, the moment <code>before</code> lands later in sort order than <code>after</code>. Both checks exist for the same reason: <code>truncate()</code> is built to raise rather than return a confidently wrong slice.</p>
+
+<h2>4 · axis=1 truncates columns instead of rows, same label-range rule</h2>
+<p>Confirmed directly, a <code>DataFrame</code> defaults to <code>axis=0</code> (truncating rows by index label, matching every example above), but <code>axis=1</code> redirects the identical <code>before=</code>/<code>after=</code> range onto the <strong>columns</strong> instead — useful for keeping a contiguous, alphabetically- or positionally-sorted slice of columns without listing every name:</p>
+<pre><code>df = pd.DataFrame({<span class="str">"a"</span>: [<span class="num">1</span>], <span class="str">"b"</span>: [<span class="num">2</span>], <span class="str">"c"</span>: [<span class="num">3</span>]})
+df.truncate(before=<span class="str">"b"</span>, after=<span class="str">"c"</span>, axis=<span class="num">1</span>)
+<span class="cm">-- b  c
+-- 2  3     &lt;- confirmed: columns b and c kept, a dropped, same inclusive-range rule</span></code></pre>
+
+<div class="interview">
+<p><strong>Q: "You're slicing a time-indexed Series by a date range for a report. What's the one thing you'd check before trusting .loc[start:end] on it?"</strong> A strong answer, out loud: <em>"Whether the index is actually sorted first — .loc[] range slicing needs a monotonic index to behave correctly, but it doesn't enforce that, so an unsorted index can silently return an empty or wrong-looking result with no error at all, which is worse than a crash because nothing flags it. I'd either call sort_index() first, or reach for truncate(before=, after=) instead — it does the identical inclusive label-range slice, but it actively checks is_monotonic and raises a ValueError immediately if the index isn't sorted, rather than guessing. I'd treat that as a built-in correctness check, not just an alternate spelling of .loc[]."</em> The signal: naming that <code>.loc[]</code>'s sorted-index requirement is silent and unenforced, and that <code>truncate()</code>'s loud failure on the identical bad input is a feature, not a limitation.</p>
+</div>
+
+<h2>Scope line</h2>
+<p>This lesson covers <code>Series.truncate()</code>/<code>DataFrame.truncate()</code>'s confirmed inclusive-both-ends label-range slicing, the confirmed sorted-index requirement enforced with a loud <code>ValueError</code>, the confirmed silent-wrong-answer contrast against <code>.loc[]</code> range slicing on the identical unsorted input, the confirmed acceptance of descending-sorted order and the separate <code>before</code>-after-<code>after</code> guard, and the confirmed <code>axis=1</code> column-range form. It does not cover <code>DatetimeIndex</code>-specific partial-string indexing tricks beyond the one plain string-label example, out of scope per this lesson's own general label-range focus.</p>
+
+<h2>Try it — self-checking practice (~20 min)</h2>
+<p>Open <code>practice/147_truncate.py</code>, replace each <code>...</code>, and re-run until every check prints ✓:</p>
+<pre><code>cd ~/learning/data && uv run --with pandas python3 practice/147_truncate.py</code></pre>
+<p>Exercise 1 confirms the Section 1 contiguous inclusive-range slice on a sorted integer index. Exercise 2 confirms the Section 2 headline trap on the same unsorted date-label Series used throughout this lesson: <code>.loc[]</code> on it returns an empty result with no error, while <code>truncate()</code> on the identical data raises <code>ValueError</code> instead.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory — no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="Confirmed directly: .loc[] range slicing needs a sorted/monotonic index to behave correctly, but does not enforce it -- on unsorted data it silently returns whatever it computes (here, an empty Series), with no error or warning raised at all. This is the exact silent-wrong-answer failure mode this course keeps flagging, just via a different method this time.">
+    <p class="stem">Confirmed directly, calling <code>.loc[start:end]</code> on a Series with an UNSORTED index does what?</p>
+    <button class="opt" data-ok>may silently return a wrong, empty-looking result, no error</button>
+    <button class="opt">always raises a loud ValueError before it returns anything</button>
+    <button class="opt">auto-sorts the index first, then slices the correct range</button>
+  </div>
+  <div class="q" data-why="Confirmed directly: truncate() actively checks whether the index is monotonic (ascending or descending) before slicing, and raises ValueError: truncate requires a sorted index immediately if it is not -- a loud, correct refusal on the exact same bad input .loc[] silently mishandles.">
+    <p class="stem">Confirmed directly, calling <code>.truncate(before=, after=)</code> on that SAME unsorted index does what?</p>
+    <button class="opt" data-ok>raises ValueError right away, refusing the unsorted index outright</button>
+    <button class="opt">returns the same silently-empty result .loc[] already gave back</button>
+    <button class="opt">returns every row anyway, quietly ignoring before= and after=</button>
+  </div>
+  <div class="q" data-why="Confirmed directly: truncate()'s before=/after= boundaries are both INCLUSIVE, the same rule as label-based .loc[a:b] slicing (not Python's own exclusive-stop list/array slicing). A label sitting exactly on either boundary is kept in the result, not dropped.">
+    <p class="stem">Confirmed directly, on a sorted index, a label sitting exactly ON the <code>after=</code> boundary passed to <code>truncate()</code> is treated how?</p>
+    <button class="opt" data-ok>kept, both boundaries are inclusive here, matching label-based slicing</button>
+    <button class="opt">dropped, exclusive stop, same as plain Python list slicing</button>
+    <button class="opt">dropped on a DataFrame, but kept on a Series</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> the pandas API reference's <a href="https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.truncate.html">"pandas.DataFrame.truncate"</a> page (per <code>RESOURCES.md</code>'s pandas User Guide / official docs grouping, ~5 min) — the sorted-index <code>ValueError</code> requirement and the inclusive-both-ends range rule are confirmed directly in this lesson's own scratch sandbox (pandas 3.1.2, numpy 2.5.5).</p>
+
+<p class="next">All glossed terms are collected in the <a href="../reference/glossary.html">glossary</a> — <code>.truncate()</code> is new today, added right after Lesson 146's <code>str.findall()</code> entry.<br>
+<strong>Next lesson:</strong> this round's own fresh scan closed the one gap it found (<code>.truncate()</code>, named but never built since Lesson 144's scan) — a future round owes a brand new fresh scan with nothing pre-committed, per this course's standing convention.<br><br>
+💬 Anything unclear — the sorted-index requirement, the silent <code>.loc[]</code> contrast, or the practice file? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

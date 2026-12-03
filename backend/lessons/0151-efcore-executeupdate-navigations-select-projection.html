@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 151 · ExecuteUpdate can't see navigations -- so route around it with Select</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+<p class="kicker">Backend Foundations · Lesson 151 · ~20 min</p>
+<h1>ExecuteUpdate can't see navigations -- so route around it with Select</h1>
+<p class="byline">Lesson 150's Scope line named one thing left open: a <code>SetProperty</code> lambda can read the row's own current column (<code>b.Rating</code>), but what about reaching across a relationship -- setting a Blog's rating from its own Posts? The docs call that case out by name, show it failing, and then show the one workaround that makes it work anyway.</p>
+
+<h2>1 · The lambda that looks reasonable and isn't allowed</h2>
+<p>Say every Blog should have its <code>Rating</code> recomputed as the average of its Posts' ratings. Lesson 150's increment pattern suggests just reaching into the lambda for it:</p>
+<pre><code><span class="kw">await</span> context.Blogs.ExecuteUpdateAsync(
+    setters =&gt; setters.SetProperty(b =&gt; b.Rating, b =&gt; b.Posts.Average(p =&gt; p.Rating)));</code></pre>
+<p>Per Microsoft's own docs: "<code>ExecuteUpdate</code> does not currently support referencing navigations within the <code>SetProperty</code> lambda." <code>b.Rating</code> (Lesson 150's case) is a column on the same row being updated -- SQL can read it from the one table in the <code>UPDATE</code> statement. <code>b.Posts</code> is a <dfn data-en="a property on an EF Core entity representing a relationship to another entity or collection of entities, backed by a foreign key -- not a plain column on the entity's own table, so SQL can't read it from inside a single UPDATE statement the way it reads a column" data-vn="navigation property (giữ nguyên) — property trên entity EF Core đại diện 1 relationship tới entity khác hoặc 1 collection entity, dựa trên foreign key -- không phải column thường trên table của entity đó, nên SQL không đọc được từ trong 1 câu UPDATE như đọc 1 column">navigation property</dfn> reaching into a different table (<code>Posts</code>) entirely -- something no single-table <code>UPDATE</code> statement can resolve on its own.</p>
+
+<h2>2 · The workaround: compute the value with Select first, then update it</h2>
+<p>The docs don't leave it at "unsupported." They show the fix directly: project the needed cross-table value into an anonymous type with <code>Select</code> first, then call <code>ExecuteUpdate</code> on that projection instead of on <code>Blogs</code> directly:</p>
+<pre><code><span class="kw">await</span> context.Blogs
+    .Select(b =&gt; <span class="kw">new</span> { Blog = b, NewRating = b.Posts.Average(p =&gt; p.Rating) })
+    .ExecuteUpdateAsync(setters =&gt; setters.SetProperty(b =&gt; b.Blog.Rating, b =&gt; b.NewRating));</code></pre>
+<p>That generates exactly the correlated-subquery SQL you'd hand-write for this:</p>
+<pre><code><span class="kw">UPDATE</span> [b]
+<span class="kw">SET</span> [b].[Rating] = <span class="kw">CAST</span>((
+    <span class="kw">SELECT</span> <span class="kw">AVG</span>(<span class="kw">CAST</span>([p].[Rating] <span class="kw">AS</span> <span class="kw">float</span>))
+    <span class="kw">FROM</span> [Post] <span class="kw">AS</span> [p]
+    <span class="kw">WHERE</span> [b].[Id] = [p].[BlogId]) <span class="kw">AS</span> <span class="kw">int</span>)
+<span class="kw">FROM</span> [Blogs] <span class="kw">AS</span> [b]</code></pre>
+<p>Nothing about the limitation actually changed -- <code>SetProperty</code> still never reaches a navigation directly. What changed is <em>where</em> the cross-table read happens: the <code>Select</code> hands the LINQ translator a subquery (<code>b.Posts.Average(...)</code>) up front, as part of building the query shape itself, before <code>ExecuteUpdate</code> is ever asked to turn it into a <code>SET</code> clause. By the time <code>SetProperty</code> runs, <code>NewRating</code> is just a plain projected value sitting next to <code>Blog</code> -- the same shape as Lesson 150's constant, not a navigation anymore.</p>
+<div class="callout"><strong>Frontend-habit trap:</strong> this reads like reshaping a prop before passing it to a child component -- compute the derived value first, then hand the component something flat instead of a nested object it would have to reach into. Same instinct here: <code>Select</code> flattens the cross-table average into a sibling field (<code>NewRating</code>) before <code>ExecuteUpdate</code> has to touch it, instead of asking <code>SetProperty</code> to reach into <code>b.Blog.Posts</code> itself.</div>
+
+<h2>3 · Still one statement, still no change tracker</h2>
+<p>This workaround doesn't cost what it might look like it costs. The generated SQL above is still a single <code>UPDATE</code> with a correlated subquery in the <code>SET</code> clause -- not a query to fetch averages followed by a separate write. <code>Select</code> here only reshapes what the LINQ translator has to work with; it doesn't force materializing rows into .NET the way a <code>Select</code> before a normal query would. The same Lesson 149/150 ground rules still apply: no change tracker involvement, no implicit transaction, and the rows-affected return value is still there if a concurrency check is needed on top.</p>
+
+<table class="cmp">
+<thead><tr><th></th><th>Same-row read (Lesson 150)</th><th>Cross-table read (today)</th></tr></thead>
+<tbody>
+<tr><th>Lambda shape</th><td><code>SetProperty(b =&gt; b.Rating, b =&gt; b.Rating + 1)</code></td><td><code>SetProperty(b =&gt; b.Blog.Rating, b =&gt; b.NewRating)</code></td></tr>
+<tr><th>Where the cross-table value comes from</th><td>n/a -- same table</td><td>a <code>Select</code> projection run before <code>ExecuteUpdate</code></td></tr>
+<tr><th>Resulting SQL</th><td>one <code>UPDATE</code>, plain arithmetic</td><td>one <code>UPDATE</code>, correlated subquery in <code>SET</code></td></tr>
+</tbody>
+</table>
+
+<h2>Scope line</h2>
+<p>This lesson covers the one named limitation on <code>SetProperty</code> lambdas -- no direct navigation reference -- and the docs' own <code>Select</code>-projection workaround for it, including the SQL it generates. It does not cover SQL Server's <code>MERGE</code> statement (still named by Lesson 149, still not shown), the rest of the docs' "Limitations" list (no original-value retrieval, no batching across multiple calls, single-table-only statements, relational-providers-only), or how a many-to-many navigation would behave in the same projection -- all remain open for a future lesson.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory, with no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="Per the docs, ExecuteUpdate does not currently support referencing navigations -- properties that point across a relationship to another entity or table -- directly inside a SetProperty lambda, unlike a same-table column such as b.Rating.">
+    <p class="stem">What exactly can't a <code>SetProperty</code> lambda reach directly?</p>
+    <button class="opt" data-ok>a navigation property pointing across to a related table itself</button>
+    <button class="opt">a plain column already sitting right there on that table</button>
+    <button class="opt">a constant value typed directly into that setter lambda itself</button>
+    <button class="opt">the row's own id column being read inside that lambda</button>
+  </div>
+  <div class="q" data-why="The docs' workaround calls Select first to project the needed cross-table value (here, the Posts average) into an anonymous type alongside the entity, then calls ExecuteUpdate on that projection -- turning the navigation read into a plain projected field before SetProperty ever runs.">
+    <p class="stem">How does the docs' own workaround get around that limitation?</p>
+    <button class="opt" data-ok>a Select projection computes the value before ExecuteUpdate itself runs</button>
+    <button class="opt">a second ExecuteUpdate call reaches the related table all instead</button>
+    <button class="opt">a tracked query loads every row before the update starts</button>
+    <button class="opt">a raw SQL string replaces the whole LINQ query entirely</button>
+  </div>
+  <div class="q" data-why="The generated SQL for the workaround is still one UPDATE statement, with the Posts average computed as a correlated subquery inside the SET clause -- not a separate query followed by a separate write.">
+    <p class="stem">What SQL does the <code>Select</code>-plus-<code>ExecuteUpdate</code> workaround actually generate?</p>
+    <button class="opt" data-ok>one UPDATE statement, with a subquery inside its SET clause</button>
+    <button class="opt">one SELECT statement, immediately followed by a separate UPDATE call</button>
+    <button class="opt">two UPDATE statements, each one wrapped inside its own transaction</button>
+    <button class="opt">one DELETE statement, followed by a fresh INSERT right after</button>
+  </div>
+  <div class="q" data-why="The workaround only changes where the cross-table value is computed; it is still one ExecuteUpdate call, still bypasses the change tracker entirely, and still has no implicit transaction -- exactly the same ground rules Lessons 149 and 150 already established.">
+    <p class="stem">Which Lesson 149/150 ground rule does today's workaround change?</p>
+    <button class="opt" data-ok>none of them -- every one of those same rules still applies now</button>
+    <button class="opt">all of them -- SaveChanges itself now quietly runs underneath this workaround, too</button>
+    <button class="opt">just one -- an implicit transaction now silently wraps this one call today</button>
+    <button class="opt">just one -- the change tracker now actually sees this one update happen</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> <a href="https://learn.microsoft.com/en-us/ef/core/saving/execute-insert-update-delete">Microsoft Learn: ExecuteUpdate and ExecuteDelete — EF Core</a> — confirmed live via <code>WebFetch</code> before writing (the same page Lessons 149 and 150 cited; today's lesson covers its "Navigations and related entities" section specifically, left open by Lesson 150's Scope line). Lesson 150's own citation of this same page still covers the same-row <code>SetProperty</code> increment case and the rows-affected concurrency check in full and isn't re-derived here.</p>
+
+<p class="next">All new terms are in the <a href="../reference/glossary.html">glossary</a> — click any dotted term for a popup (English first, tiếng Việt second). <strong>Anything unclear? Ask your teacher</strong> — the agent that made this lesson. Ask in Vietnamese anytime; "tại sao" questions especially. Nếu chỗ nào chưa rõ, cứ hỏi lại bằng tiếng Việt cũng được.<br><br>
+<em>Next lesson:</em> open. Still no <code>lesson_completed</code>/quiz-outcome record exists for any lesson after 151 rounds — the honest next step remains a completion signal or a user-named track. Remaining candidates: SQL Server's <code>MERGE</code> statement as that engine's own upsert equivalent (named since Lesson 149, still not shown), and the rest of today's "Limitations" list (no original-value retrieval, no batching, single-table-only, relational-providers-only). HATEOAS (Lesson 97) and Go's <code>select</code>-statement arbitration / Lesson 49's dead-letter queues remain deferred, unchanged since no fresh grep sweep ran on them this round.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

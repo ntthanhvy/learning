@@ -13949,3 +13949,134 @@
   `data/lessons/0145-replace.html`, new `data/practice/145_replace.py`,
   and this file). The scratch directory `.scratch-data-145/` was deleted
   after verification, at the repo root but never tracked by git.
+- 2026-12-04 generation (Lesson 147, headless 06:00 run): idempotency check
+  passed first — confirmed no `lessons/0147-*.html` file and no `n: 147`
+  entry existed in `nav.js` before writing anything. Noticed while reading
+  this file's own tail that Lesson 146's own generation round never
+  appended its own dated log entry here, even though
+  `lessons/0146-str-findall.html` and its matching `n: 146` `nav.js`
+  registration and `practice/146_str_findall.py` all exist and are
+  correctly built — a gap in this file's own log, not in the course
+  content itself. Left that gap alone rather than retroactively inventing
+  a Lesson 146 entry after the fact (this round has no first-hand
+  knowledge of what that round actually verified) — flagging it here so a
+  future round doesn't assume this file's log is a complete index of
+  every generation round. Re-read `MISSION.md` (unmodified throughout),
+  `RESOURCES.md`, the sole `learning-records/` baseline file (still no
+  `lesson_completed`/quiz/kata signal recorded for `data` beyond routine
+  `lesson_generated` rows, confirmed per this task's own pre-supplied
+  note), and Lesson 146's own HTML plus `practice/146_str_findall.py` in
+  full as the structural template, since its own NOTES entry was missing.
+  Ran this round's own fresh scan from scratch rather than trusting any
+  single prior note: grepped every lesson body, every practice file, and
+  the glossary case-insensitively for a wide batch of still-plausible
+  pandas/NumPy names (`.idxmax(`/`.idxmin(`, `.clip(`, `.between(`,
+  `.cumprod(`, `.rolling(`/`.expanding(`/`.ewm(`, `.squeeze(`,
+  `.convert_dtypes(`, `.infer_objects(`, `.equals(`/`.compare(`,
+  `.itertuples(`/`.iterrows(`, `np.select(`, `str.partition(`/
+  `str.repeat(`/`str.translate(`/`str.isalpha(`/`str.capitalize(`/
+  `str.swapcase(`, `.combine(`/`.combine_first(`, `.lookup(`, `.pop(`,
+  `.truncate(`, `.first_valid_index(`/`.last_valid_index(`,
+  `.nunique(`/`.mode(`/`.quantile(`) — most were already covered by an
+  existing lesson. Several genuine zero-hit string-method gaps turned up
+  (`str.partition()`, `str.repeat()`, `str.translate()`,
+  `str.isalpha()`/`str.isnumeric()`/`str.isdigit()`/`str.isspace()`,
+  `str.capitalize()`/`str.swapcase()`), and `.lookup()` is dead API
+  (removed from pandas, confirmed via the one surviving hit being this
+  course's own `NOTES.md` prose, never a real lesson). Picked `.truncate()`
+  over the string-method batch: it was already named once, inside Lesson
+  144's own fresh-scan sentence, as a checked-and-covered candidate — but
+  confirmed directly via grep that it was never actually taught as its own
+  topic anywhere in Lessons 1-146, the exact "named once, never built"
+  shape this course has hit before with `query()`, `.replace()`, and
+  `str.findall()`. Judged it the stronger pick over the string-method
+  batch since it hides a genuinely sharp, confirmed correctness contrast
+  against `.loc[]` (silent wrong answer vs. loud correct refusal) rather
+  than another incremental string-formatting method — leaving the
+  string-method batch named but unbuilt as a future round's nearest open
+  candidates, to be re-confirmed from scratch rather than trusted blindly.
+  Verified directly in this round's own scratch sandbox (pandas 3.1.2,
+  numpy 2.5.5, `uv run --with pandas`) rather than trusting memory:
+  confirmed `before=`/`after=` slice by label range with BOTH ends
+  inclusive, matching `.loc[a:b]`'s own inclusive rule (Lesson 33) rather
+  than Python's exclusive-stop list slicing, and confirmed boundaries
+  don't need to exist exactly in the index (nearest labels inside the
+  range survive). The headline trap this round's own fresh scan surfaced
+  and verified directly, twice: `truncate()` actively checks
+  `index.is_monotonic_increasing`/`is_monotonic_decreasing` and raises
+  `ValueError: truncate requires a sorted index` immediately on an
+  unsorted index, while `.loc[a:b]` range slicing on the IDENTICAL
+  unsorted data raises nothing at all — confirmed directly with a 5-row
+  Series of out-of-order date-label strings holding 3 genuinely matching
+  rows, where `.loc["2024-01-02":"2024-01-04"]` silently returns an EMPTY
+  `Series` (no error, looks like a legitimate "no data" result) while
+  `truncate(before="2024-01-02", after="2024-01-04")` on the same object
+  raises the `ValueError` outright; confirmed `.sort_index()` first fixes
+  both calls identically, each then correctly returning the same 3 rows.
+  Separately confirmed a second, independent guard: `before` landing after
+  `after` in sort order raises its own `ValueError`
+  (`Truncate: X must be after Y`) even on an already-sorted index.
+  Confirmed directly a fully descending-sorted index is still accepted
+  (still monotonic, just decreasing) — "sorted" is not ascending-only.
+  Confirmed directly `axis=1` on a DataFrame redirects the identical
+  `before=`/`after=` range onto column labels instead of row labels.
+  Noted but did not build: pandas 3.x Copy-on-Write means `truncate()`'s
+  now-deprecated `copy=` keyword is largely moot (`np.shares_memory()`
+  confirmed `True` immediately after the call, but mutating the result
+  never leaked back into the original either with or without
+  `copy=False`) — judged this a secondary, less interview-sharp footnote
+  than the sorted-index trap and left it out of the lesson body entirely
+  to keep the lesson focused on one sharp contrast. Added exactly one new
+  glossary row, ".truncate()" — directly after Lesson 146's
+  `str.findall()` entry; confirmed via a scripted tag-count check
+  (`table`/`tr`/`td`/`th`/`dfn` balanced 1/1, 229/229, 684/684, 3/3,
+  27/27, i.e. +1 row/+3 cells/+1 dfn from the prior confirmed baseline)
+  and confirmed the lesson's one `<dfn>` tag matches the glossary row's
+  embedded copy verbatim via a direct string-equality check in the same
+  script, matching the established duplicate-markup convention. Also
+  included an explicit `.interview` callout div, matching this course's
+  standing rule. Quiz word counts required several rounds of
+  trimming/padding against a scripted exact-tokenization check (not
+  hand-counted) before landing on exactly 9/9/9 across all three
+  questions, one `data-ok` per question throughout. An HTML tag-balance
+  script confirmed the lesson file fully balanced: html/head/body 1/1/1,
+  div 6/6, p 19/19, h1 1/1, h2 8/8, strong 8/8, button 9/9, script 3/3,
+  dfn 1/1, span 58/58, em 2/2, a 2/2, title 1/1, code 59/59, pre 5/5, with
+  exactly one raw unescaped `&&` (two raw `&` characters) inside the
+  lesson's own `cd ~/learning/data && uv run ...` shell command in its own
+  `pre`/`code` block — the same established exception as every prior
+  round, invoked once. `node --check` confirmed `nav.js`, `gloss.js`, and
+  `quiz.js` all still parsed as valid JavaScript, both before and after
+  adding one `n: 147` entry and one `0147-truncate` file reference to
+  `nav.js`. The first run of the shipped (unsolved) `practice/147_truncate.py`,
+  run directly from its real `practice/` location via `uv run --with
+  pandas python3`, printed exactly 2 ✗ with no raw traceback, as expected.
+  Building the solved copy inside a scratch directory `.scratch-data-147/`
+  (created at the repo root, deleted after, never tracked by git) printed
+  both ✓ and "All green" on the first attempt, no further fixes needed.
+  Re-ran the real shipped file directly from its `practice/` location
+  again afterward and reproduced the identical original all-✗ result,
+  confirming the solved copy's edits never leaked back into the shipped
+  baseline. `bin/record-progress data lesson_generated --day 147 --lesson
+  0147-truncate.html --detail '{"by":"claude-sonnet-5"}'` ran successfully
+  via direct call from the repo root, no workaround needed this round.
+  This round's own fresh scan closed the one gap it found (`.truncate()`,
+  named but never built since Lesson 144's scan) and separately named a
+  batch of zero-hit string methods (`str.partition()`, `str.repeat()`,
+  `str.translate()`, `str.isalpha()`-family, `str.capitalize()`/
+  `str.swapcase()`) and confirmed `.lookup()` as dead API — a future round
+  owes a brand new fresh scan with nothing pre-committed, per this
+  course's standing convention, though it may find this round's named
+  string-method batch a reasonable starting point to re-confirm. No new
+  `data/learning-records/` entry was added — routine lesson, no new
+  completion/quiz signal since mid-October, per the task's own
+  pre-supplied note that this morning's DB check found nothing new beyond
+  the Lesson 1 baseline. No new `RESOURCES.md` line was added — the cited
+  pandas API reference page for `DataFrame.truncate()` is already covered
+  by the existing "Docs: pandas User Guide / official docs" grouping.
+  `git status --short data/` is expected to show only the intended
+  `data/` files touched (`data/assets/nav.js`,
+  `data/reference/glossary.html`, new `data/lessons/0147-truncate.html`,
+  new `data/practice/147_truncate.py`, and this file). The scratch
+  directory `.scratch-data-147/` was deleted after verification, at the
+  repo root but never tracked by git.

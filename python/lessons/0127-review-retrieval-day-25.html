@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 127 · Review day 25: retrieval across Days 124-126</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">Python Intensive · Lesson 127 · ~20 min · 4 Dec 2026</p>
+<h1>Review day 25: retrieval across Days 124-126</h1>
+<p class="byline">Day 123 (review day 24) covered Days 120, 121, and 122. Since then, three fresh days ran in a row — Day 124 (<code>Path.stat()</code>/<code>stat</code>), Day 125 (<code>filecmp</code>), Day 126 (<code>gzip</code>) — and Day 126's own closing notes named this exact span as the next review day. This is that review — a twenty-fifth retrieval day, covering exactly Days 124, 125, and 126.</p>
+
+<div class="callout"><strong>Why today, specifically, and why not a fourth fresh day:</strong> a fresh-gap grep ran first anyway, matching every prior review day's own discipline — it searched all 126 lessons, every practice file, <code>reference/glossary.html</code>, and <code>RESOURCES.md</code> case-insensitively (call-shaped, <code>module\.</code>, not a bare word, to skip false positives) for <code>platform\.</code>, <code>selectors\.</code>, <code>sched\.</code>, <code>signal\.</code>, <code>calendar\.</code>, and <code>socket\.</code>. Every apparent hit turned out to be an unrelated word once checked against the real surrounding text, not a real module usage: "platform" showed up in plain prose about cross-platform behavior (Days 22, 66, 106, 113), "signal" appeared only inside Day 85's <code>warnings</code> lesson describing a non-fatal "signal," and <code>calendar\.</code>/<code>socket\.</code>/<code>sched\.</code>/<code>selectors\.</code> came back genuinely zero-hit. <code>calendar</code> and <code>socket</code> remain the two longest-standing ruled-out candidates (thin content and scope-depth respectively); <code>platform</code> stays the strongest standing fresh candidate, per Day 126's own closing note. No newer signal appeared in <code>learning-records/</code> or a reachable DB beyond the Day 1 baseline, so this round follows the course's own settled cadence (three fresh days, then a review day: Days 120-122 → review 123, Days 124-126 → review here) rather than a specific weak-spot pick — same situation every prior review day was already in.</div>
+
+<h2>1 &middot; Three questions, in the original teaching order</h2>
+<p>Answer each out loud or on paper <em>before</em> reading the fold-out answer. If one is shaky, note it and go fix it in the practice file below rather than only rereading the old lesson.</p>
+
+<p><strong>Day 124 &mdash; <code>Path.stat()</code>.</strong> What exactly does <code>Path("sample.txt").stat()</code> read, and why is a <code>try</code>/<code>except FileNotFoundError</code> wrapped directly around <code>.stat()</code> preferred over checking <code>.exists()</code> first?</p>
+<div class="callout">Fold-out answer: <code>.stat()</code> reads filesystem metadata only — re-confirmed live this round, calling it on a freshly written 12-byte file returned an <code>os.stat_result</code> with <code>st_size == 12</code>, and it never opens or reads the file's actual contents, unlike <code>open()</code>/<code>.read_text()</code>. Calling <code>.stat()</code> on a path that doesn't exist raised <code>FileNotFoundError: [Errno 2] No such file or directory: 'does-not-exist.txt'</code>, re-confirmed live again. An <code>if p.exists(): p.stat()</code> guard still leaves a tiny race window between the check and the call — the file could vanish in between on a busy filesystem — so the idiomatic shape is one <code>try</code>/<code>except FileNotFoundError</code> wrapped directly around <code>.stat()</code> itself, the same "ask forgiveness" pattern Day 8 taught for exceptions generally.</div>
+
+<p><strong>Day 125 &mdash; <code>filecmp</code>.</strong> Two files hold genuinely different text but share the same size and an identical forced <code>st_mtime</code>. What does <code>filecmp.cmp(a, b)</code> report by default, and what single keyword argument fixes it?</p>
+<div class="callout">Fold-out answer: it reports <code>True</code> — wrong — re-confirmed live this round with a fresh pair of 4-byte files (<code>"aaaa"</code> vs <code>"bbbb"</code>) forced to an identical <code>st_mtime</code> via <code>os.utime()</code>. That happens because the default, <code>shallow=True</code>, never reads either file's actual bytes; it only compares each file's Day 124 stat signature (type, size, <code>st_mtime</code>). Passing <code>shallow=False</code> fixes it — re-confirmed live, the same pair correctly reported <code>False</code> once the real bytes were compared. <code>filecmp.dircmp</code> carries the exact same default and the exact same trap across a whole directory tree at once, sorting shared filenames into <code>same_files</code>/<code>diff_files</code> by that same shallow signature unless told otherwise.</div>
+
+<p><strong>Day 126 &mdash; <code>gzip</code>.</strong> How does <code>gzip.open()</code>'s interface compare to the plain built-in <code>open()</code> Day 6 taught, and what happens, confirmed live, when <code>gzip.decompress()</code> is handed bytes that are not valid gzip data?</p>
+<div class="callout">Fold-out answer: <code>gzip.open()</code> takes the same mode strings and returns the same kind of file object as <code>open()</code> — re-confirmed live this round, <code>"wb"</code>/<code>"rb"</code> round-tripped a repetitive 26000-byte payload exactly, and the only real difference is that the bytes sitting on disk are compressed (down to 106 bytes this round, with <code>gzip.compress()</code> producing 101 bytes for the same data in memory with no file at all). Feeding <code>gzip.decompress()</code> bytes that were never actually gzip data does not return garbage silently — re-confirmed live, <code>gzip.decompress(b"not gzip data")</code> raised <code>gzip.BadGzipFile: Not a gzipped file (b'no')</code>, a clear signal rather than a quiet wrong answer.</div>
+
+<div class="callout"><strong>Where pandas/NumPy go from here:</strong> nothing pandas- or NumPy-specific today &mdash; this review only revisits Days 124-126's filesystem metadata, file/directory comparison, and compressed-file reading and writing, none of which has a <code>DataFrame</code> or <code>ndarray</code> equivalent. Each original lesson's own boundary callout (pandas never exposing size/permission/mtime metadata at all; <code>pd.read_csv()</code> having no opinion on whether two files are identical; <code>pd.read_csv()</code> auto-decompressing a <code>.gz</code> path one layer above what <code>gzip.open()</code> actually does underneath) is recalled by name only, not re-demonstrated.</div>
+
+<h2>2 &middot; Why these three, and what stayed solid under a second check</h2>
+<p>Same interleaving logic as every prior review day: a tool for reading what the filesystem itself knows about one file without opening it, a tool for deciding whether two files — or two whole directory trees — are actually the same, and a tool for shrinking a file on disk (or a chunk of bytes in memory) through the exact same file-object interface already known. Three different mental models pulled from three lessons, not one idea restated three ways. They also share a quieter throughline worth naming: all three are "don't trust the shortcut without checking" lessons — Day 124 showed <code>.exists()</code> then <code>.stat()</code> still has a race window a direct <code>try</code>/<code>except</code> closes, Day 125 showed a matching stat signature is not the same guarantee as matching content, and Day 126 showed a loud <code>BadGzipFile</code> is what stands between "compressed" and "silently wrong" when the input was never really gzip at all. Day 125 also pulled a straight line back to Day 124 (the exact stat signature <code>filecmp.cmp()</code> compares by default) and to Day 62's <code>shutil.copytree()</code> (confirming a tree copy actually matches rather than assuming it from a lack of exception), and Day 126 pulled one back to Day 120's <code>mimetypes.guess_type()</code> (the <code>"gzip"</code> encoding value it returns in passing) and Day 6's plain <code>open()</code> (the interface <code>gzip.open()</code> deliberately mirrors).</p>
+<p>Unlike Day 123's own review, which caught a real, reproducible gap between written lesson text and live behavior (<code>tracemalloc.get_traced_memory()</code> after <code>stop()</code>), this round's live re-verification turned up no discrepancies at all: every claim from Days 124, 125, and 126 — the exact <code>st_size</code>/<code>FileNotFoundError</code> behavior, the shallow-signature coincidental match and its <code>shallow=False</code> fix, and the exact byte counts and <code>BadGzipFile</code> message — reproduced on this session's interpreter (Python 3.14.4) exactly as originally written. Worth re-running anyway rather than assuming it: a review day that only ever restates old prose from memory stops being retrieval practice and starts being a transcript.</p>
+<p>No new jargon is introduced today on purpose &mdash; every term revisited already has a glossary entry under its original day. The standing fresh-gap candidates remain on record from Day 126's own notes &mdash; <code>platform</code> as the strongest untaught candidate, with <code>calendar</code> and <code>socket</code> the two longest-standing ruled-out ones (thin content and scope-depth) and <code>selectors</code>/<code>sched</code>/<code>signal</code> parked for the OS/event-loop depth <code>MISSION.md</code> excludes &mdash; none yet strong enough to jump the queue on its own. Worth a full gap-scan from scratch next round rather than assuming this is exhaustive.</p>
+
+<h2>Try it &mdash; self-checking practice (~20 min)</h2>
+<p>Open <code>practice/127_review_retrieval_day_25.py</code>, follow the TODOs, and re-run until every check prints &check;:</p>
+<pre><code>cd ~/learning/python &amp;&amp; uv run python3 practice/127_review_retrieval_day_25.py</code></pre>
+<p>Standard library only &mdash; no <code>--with</code> flag needed. No new syntax: every mechanism below was taught in Days 124, 125, and 126. Exercises: reading <code>st_size</code>/<code>st_mode</code> off a file this script writes and <code>chmod()</code>s itself, catching <code>filecmp</code>'s <code>shallow=True</code> coincidental-match trap directly against its <code>shallow=False</code> fix, and round-tripping bytes through <code>gzip.compress()</code>/<code>gzip.decompress()</code> while confirming a repetitive payload actually shrinks.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory &mdash; no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="Path.stat() reads filesystem metadata only -- confirmed live, calling it on a file never opens or reads that file's actual contents. The idiomatic fix for a missing path is a try/except FileNotFoundError wrapped directly around .stat(), not an .exists() check first, which still leaves a tiny race window between the check and the call.">
+    <p class="stem">Why wrap <code>try</code>/<code>except FileNotFoundError</code> directly around <code>.stat()</code> instead of checking <code>.exists()</code> first, confirmed live?</p>
+    <button class="opt" data-ok>it closes the race window between check and call</button>
+    <button class="opt">exists() always raises on any path that is missing</button>
+    <button class="opt">stat() silently returns zero on every missing path instead</button>
+  </div>
+  <div class="q" data-why="Re-confirmed live this round: two files holding different text (aaaa vs bbbb) but forced to the same size and an identical st_mtime via os.utime() were reported identical under the shallow=True default, and correctly different only once shallow=False forced a real byte comparison.">
+    <p class="stem">Two files hold different text but share an identical forced <code>st_mtime</code> and size. What does <code>filecmp.cmp(a, b)</code> report by default, confirmed live?</p>
+    <button class="opt" data-ok>True -- the matching stat signature fools shallow's default</button>
+    <button class="opt">False -- real file content gets checked first regardless</button>
+    <button class="opt">it raises ValueError whenever two mtimes collide, always exactly</button>
+  </div>
+  <div class="q" data-why="Confirmed live again this round: gzip.decompress() on bytes that were never valid gzip data raises gzip.BadGzipFile with a clear message, rather than returning anything at all, garbage or otherwise -- the same loud-failure shape as Day 124's FileNotFoundError on a missing path.">
+    <p class="stem">What happens, confirmed live, when <code>gzip.decompress()</code> is called on bytes that are not valid gzip data?</p>
+    <button class="opt" data-ok>it raises gzip.BadGzipFile, never silently returning any real value</button>
+    <button class="opt">it quietly returns those same original bytes completely unchanged</button>
+    <button class="opt">it silently returns an empty, zero-length bytes object instead</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> no single new source today &mdash; revisit each lesson's own citation (<a href="https://docs.python.org/3/library/os.html#os.stat_result"><code>os.stat_result</code></a> and <a href="https://docs.python.org/3/library/stat.html"><code>stat</code></a> for Day 124, <a href="https://docs.python.org/3/library/filecmp.html"><code>filecmp</code></a> for Day 125, and <a href="https://docs.python.org/3/library/gzip.html"><code>gzip</code></a> for Day 126), all already listed in <code>RESOURCES.md</code>.</p>
+
+<p class="next">No new terms today &mdash; this is a review day, and every term revisited already has a glossary entry under its original day (<a href="../reference/glossary.html#day124">124</a>, <a href="../reference/glossary.html#day125">125</a>, <a href="../reference/glossary.html#day126">126</a>).<br>
+Standing fresh-gap candidates remain on record &mdash; <code>platform</code> as the strongest untaught candidate, plus the longer-standing <code>calendar</code> and <code>socket</code> (thin content and scope-depth), and <code>selectors</code>/<code>sched</code>/<code>signal</code> parked for the OS/event-loop depth <code>MISSION.md</code> excludes &mdash; worth a full scan from scratch next round rather than assuming this list is exhaustive.<br><br>
+&#128172; Anything unclear across any of today's three? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

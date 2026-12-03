@@ -9144,3 +9144,121 @@ along the Phase 2 spine, adapted to the learning records.
   human granting it once. A future round's gap-scan should weigh Kafka or
   Airflow next, or whichever named follow-up or learner signal turns up
   first, rather than assuming dbt again by default.
+- 2026-12-04 (headless 06:00 run, Day 79 generated): **map_index_template
+  from a return value: why xcom_pull on yourself reads None.** Idempotency
+  check first: no `2026-12-04` entry existed in `assets/nav.js` and no
+  `0079-*.html` file existed in `lessons/`, so proceeded. Day 78 itself named
+  the next pick as "Kafka or Airflow" since dbt had just had two of the last
+  three rounds' attention (76, 78). Rather than open a fresh untested topic,
+  reread every recent round's own "Next up" paragraph (74 through 78) and
+  found one follow-up named five times running without ever closing: Day 73
+  built `map_index_template` from a mapped task's input `op_kwargs` and
+  named, in its own scope line, templating from the task's **own return
+  value** instead as the one real thing left undone — repeated near-verbatim
+  by Days 74, 75, 77 and 78. Picked this over opening a new Kafka gap for the
+  same reason Day 77 gave for its own pick: a genuine, bounded, in-scope,
+  already-five-times-named gap beats a fresh guess. Read Day 73's own build
+  in full first (its `check_city_sla` task, its already-published claim that
+  `map_index_template` renders twice — once early, best-effort, once after
+  the task body finishes — specifically, Day 73 said, for templates needing
+  the task's own result) before writing anything, to avoid re-deriving
+  ground Day 73 already covered.
+  **What the round actually found, verified against source, not assumed:**
+  built the obvious attempt first — `check_city_sla` templating its own
+  future return value via `{{ ti.xcom_pull(task_ids=ti.task_id,
+  map_indexes=ti.map_index) }}` inside its own `map_index_template` — then
+  read the installed `apache-airflow==3.3.1` package's own
+  `airflow.sdk.execution_time.task_runner` module directly (the same module
+  Day 73 read) to line up all three relevant calls in their actual sequence
+  within one task instance's run: `result = _execute_task(...)` runs first,
+  then the second `_render_map_index(context, ...)` call fires, and only
+  *after* that does `_push_xcom_if_needed(result, ti, log)` actually write
+  the XCom row. `_render_map_index` renders `context.get("map_index_template")`
+  via plain Jinja against the same `context` dict used throughout — never
+  updated with `result` as a key — and `RuntimeTaskInstance.xcom_pull` is
+  confirmed (by reading its own signature: `task_ids`, `map_indexes`, talks
+  to the API server) to be a real backend query, not a local-variable read.
+  Conclusion, confirmed by the call order rather than assumed from Day 73's
+  prose: a same-instance `xcom_pull` inside `map_index_template` always
+  reads `None`, because the row it queries does not exist until one step
+  later in that same task's own run. This sharpens Day 73's "double-render
+  exists for return-value templates" claim rather than contradicting it —
+  that claim holds for a template reading an **upstream**, already-finished
+  task's return value (its XCom push happened in a prior task's own run,
+  long before this instance even starts), which is the shape the lesson
+  ships as the actual working closure of Day 73's follow-up:
+  `check_city_sla`'s `map_index_template` now reads
+  `{{ task.op_kwargs['city'] }} (of {{ ti.xcom_pull(task_ids=
+  'list_city_configs') | length }} cities)`, pulling `list_city_configs`'s
+  own already-pushed return value, not its own.
+  **Verification:** no dbt snippet this round (pure Airflow/Python), so no
+  `dbt parse` step applied, the same shape prior pure-Airflow rounds used.
+  Built a scratch directory at the repo root
+  (`.scratch-dataeng-79/`, not `/tmp` — confirmed blocked again this round,
+  consistent with this file's own note), with a reconstructed
+  `dags/city_sla_check.py` carrying today's new `map_index_template` string
+  verbatim from the finished lesson, confirmed clean with `uv run python3 -m
+  py_compile`. Ran a real `DagBag(dag_folder=...)` parse (absolute path, no
+  `cd` and no `$(pwd)` — this sandbox blocks shell parameter expansion, so
+  `AIRFLOW_HOME="$(pwd)/..."` had to be replaced with literal absolute paths
+  throughout): `import_errors: {}` and `map_index_template` read back
+  character-for-character identical to what the lesson's own Verify block
+  claims. Separately wrote a standalone Jinja2 simulation script
+  (`verify_sim.py`) mirroring the exact call-order finding — a plain dict
+  standing in for the XCom backend, empty until "pushed" — confirmed clean
+  with `py_compile`, then actually run with `uv run --with jinja2`: printed
+  `self-pull before push: None` and `upstream pull, same render point: 4
+  cities`, copy-pasted into the lesson's own Verify block from this round's
+  real terminal output, not hand-derived. Deleted the whole scratch
+  directory afterward, including both Python files.
+  Quiz word counts verified with a small inline Python script (regex over
+  each `<div class="q" data-why=...>` block's `<button class="opt">` text,
+  the same counting convention every round since Day 5 has used). First
+  draft came up uneven on all three questions (10/8/8, 8/9/7, 9/10/8) —
+  several word-for-word edit passes, re-running the script after each edit,
+  to reach a clean 8/8/8 split on every question. HTML tag balance checked
+  the same way (`div` 7/7, `p` 22/22, `pre` 8/8, `code` 94/94, `h1` 1/1, `h2`
+  8/8, `button` 9/9, `script` 3/3, `em` 7/7, `strong` 5/5, `a` 2/2, `span`
+  26/26, `table`/`tr`/`td`/`th`/`ul`/`li` all 0/0 since today's lesson has
+  none) and a bare-`&` regex scan — zero bare `&` found. No `<dfn>` term
+  appears in today's lesson at all — every concept used (`map_index_template`,
+  `XCom`, `XComArg`, `xcom_pull`, `op_kwargs`, `ti`) was already a glossary
+  entry under Day 20, 73 or 75, or plain API vocabulary covered inline under
+  an existing entry (`xcom_pull` itself, under Day 20's `XCom` row) — checked
+  the glossary for each before writing anything, so no new glossary section
+  was added this round, the same "zero new terms" outcome Days 76 and 77
+  each had. `reference/glossary.html` itself was not modified this round;
+  not re-checked for tag balance since no edit touched it.
+  `node --check` clean on `nav.js` after appending the `n: 79` entry right
+  after `n: 78`, dated 2026-12-04.
+  `dataeng/learning-records/` was not touched this round — today's pick came
+  from five prior rounds' own named follow-up (Days 73-78), not a new
+  durable fact about the learner distinct from the single 2026-09-14
+  baseline record on file; confirmed via the `course_progress` table (no
+  `lesson_completed`/`quiz`/`kata` rows recently for this course, only
+  routine `lesson_generated` writes) that there is still no fresher signal
+  to react to.
+  Ran `git status --short -- dataeng/` before finishing: only `assets/nav.js`
+  (modified), `NOTES.md` (modified) and
+  `lessons/0079-airflow-map-index-template-xcom-pull-timing.html` (new,
+  untracked) — no cross-course contamination, and `reference/glossary.html`
+  correctly untouched since no new term was added.
+  **Next up:** this round closed the one follow-up named five rounds running
+  (73 through 78) — templating `map_index_template` from a return value —
+  with the one shape that genuinely works (an upstream task's already-pushed
+  value) after showing precisely why the same-instance self-pull version
+  cannot, by reading the real call order rather than assuming the published
+  double-render claim covered every case. Left open and named again: a
+  same-instance self-pull workaround (deferred render, or some other way to
+  surface `result` before the second render fires — a real, unbuilt
+  follow-up), whether a future Airflow version changes this push/render
+  ordering, Day 71's still-hardcoded `list_city_configs()` TODO, Day 77's
+  `replay_dead_letters.py` exit-code gap, Day 70's dbt composite-key
+  constraint (still blocked), and folding Day 78's Hooks and operations
+  citation into `RESOURCES.md` properly (still not done). The `airflow db
+  migrate`/`airflow dags test` approval-gate block remains the standing,
+  unresolved environment limitation (now forty-five rounds, 35-79) — still
+  worth a human granting it once. With today's round, Airflow has had the
+  most recent fresh-gap attention; a future round's gap-scan should weigh
+  dbt or Kafka next, or whichever named follow-up or learner signal turns up
+  first, rather than assuming Airflow again by default.

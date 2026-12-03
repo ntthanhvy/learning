@@ -13504,3 +13504,113 @@ candidate unless picked deliberately as a cold-start C# feature. Go's
 `select`-statement arbitration rules and Lesson 49's dead-letter queues
 remain deferred for the same reasons prior rounds have recorded,
 unchanged by this round since no fresh grep sweep was run on them.
+
+## 2026-12-04 — Lesson 151: ExecuteUpdate can't see navigations -- so route around it with Select
+
+Headless run, automated 06:00 daily-lesson invocation. Idempotency
+confirmed first: no `lessons/0151-*.html` on disk and `nav.js`'s last
+entry was still `n: 150, date: "2026-12-03"` with no `n: 151` anywhere and
+no `2026-12-04` date present — safe to proceed. Read `MISSION.md`
+(unmodified), `RESOURCES.md`, all three `learning-records/` files (still
+none newer than Lesson 3), Lesson 150 in full for cross-reference, and the
+tail of `NOTES.md` (Lessons 148-150) for conventions. No
+`lesson_completed`/quiz/kata/review signal for backend newer than what
+`NOTES.md` already reflects (per the orchestrator's own DB check of the
+latest 40 non-`lesson_generated` rows, relayed in this round's prompt) —
+paced as a normal sequential step from Lesson 150's own closing teaser,
+same as every recent round; no direct DB read attempted this round.
+
+Topic picked directly from Lesson 150's own Scope line, which named — but
+did not demonstrate — the "navigations-not-supported-directly limitation
+inside `SetProperty` lambdas, including the `Select`-projection
+workaround the docs demonstrate." A fresh `WebFetch` of the same
+`learn.microsoft.com/en-us/ef/core/saving/execute-insert-update-delete`
+page Lessons 149 and 150 both cited confirmed verbatim the "Navigations
+and related entities" section: the exact sentence "`ExecuteUpdate` does
+not currently support referencing navigations within the `SetProperty`
+lambda," its failing example (`setters.SetProperty(b => b.Rating, b =>
+b.Posts.Average(p => p.Rating))`), the docs' own fix (`Select`-projecting
+`new { Blog = b, NewRating = b.Posts.Average(p => p.Rating) }` first,
+then calling `ExecuteUpdate` on that projection), and the generated
+correlated-subquery SQL shown for it. Also fetched and quoted the full
+"Limitations" bullet list (no original-value retrieval, no batching
+across calls, single-table-only, relational-providers-only) for this
+lesson's Scope line, naming three of those four as still open rather than
+demonstrating them. Did not re-check SQL Server `MERGE`, HATEOAS, Go's
+`select` arbitration, or the dead-letter-queue candidates via a fresh
+grep this round since today's pick was the clear, directly-named
+continuation; their status carries forward unchanged from Lesson 150's
+own notes.
+
+The lesson's two C# snippets (the failing navigation-reference attempt
+and the `Select`-plus-`ExecuteUpdate` workaround) and its one SQL block
+are direct transcriptions of the docs' own examples, not novel logic —
+not compiled in a `dotnet` scratch project this round. Confirmed via
+`which dotnet`/`which go` that both toolchains are on `PATH` here, and
+confirmed directly this round (not just carried forward) that invoking
+`dotnet --version` itself still hits an interactive-approval gate with no
+user present to grant it — same judgment call as every round since
+Lesson 103, verified instead by close reading against the freshly
+fetched primary source, whose examples the snippets copy near-verbatim.
+
+Quiz word counts needed several rewrite-and-recount passes to converge,
+via a throwaway `node` scratch script (`.scratch-backend-151/check.js`,
+plus a per-option-printing companion `print_opts.js`, both deleted
+after): first mechanical count read Q1 8/9/8/9, Q2 9/9/10/11, Q3
+10/9/9/11, Q4 12/10/11/11 — none uniform. Converged after many passes to
+exactly 10/10/10/10 on Q1-Q3 and 13/13/13/13 on Q4; exactly one `data-ok`
+and four options per question confirmed the same way. Other checks via
+the same scratch script: tag balance clean on div/p/code/pre/h1/h2/em/
+strong/a/table/tr/td/th/thead/tbody/dfn/button/script (div 6/6, p 16/16,
+code 51/51, pre 3/3, h1 1/1, h2 6/6, em 2/2, strong 3/3, a 2/2, table/tr/
+td/th/thead/tbody 1/4/6/6/1/1, dfn 1/1, button 16/16, script 3/3); the
+lesson's one `dfn` term (`navigation property`) carries both `data-en=`/
+`data-vn=`; zero unescaped `&`; one `<!DOCTYPE html>`/`<html>`/`</html>`;
+three script tags in gloss/quiz/nav order; no `dfn` inside any `<pre>`
+block (same house rule Lesson 150 fixed its own first draft against);
+`node --check` clean on `nav.js` (both before and after its edit),
+`gloss.js`, `quiz.js`.
+
+Registered Lesson 151 in `nav.js` (date 2026-12-04, today's actual
+generation date) right after `n: 150`; a count of `{ n: ` entries
+confirmed exactly 151 total after the edit. Added one row to
+`glossary.html` — `navigation property` — a grep confirmed the term had
+never had its own row before (only mentioned in passing inside
+`Include()`'s existing row), and a `<tr>` count (440 before, 441 after)
+confirmed exactly one row added. No new `RESOURCES.md` line — same
+`learn.microsoft.com` page Lessons 149 and 150 already cited inline, not
+yet listed in `RESOURCES.md` itself, following that same precedent of
+citing EF-Core API docs inline in "Go deeper" rather than duplicating
+into `RESOURCES.md`. No new `learning-records/` file — the topic came
+from Lesson 150's own standing Scope-line note, not a new observation
+about the learner; `learning-records/` still has no entry newer than
+Lesson 3.
+
+DB: `bin/record-progress backend lesson_generated --day 151 --lesson
+0151-efcore-executeupdate-navigations-select-projection.html --detail
+'{"by":"claude-sonnet-5"}'` invoked directly from the repo root —
+succeeded on the first try: `recorded: backend/lesson_generated day=151
+lesson=0151-efcore-executeupdate-navigations-select-projection.html`.
+
+`git status --short backend/` confirmed the round's diff is scoped to
+exactly `backend/assets/nav.js`, `backend/reference/glossary.html`, this
+`backend/NOTES.md` entry, and the new `backend/lessons/0151-
+efcore-executeupdate-navigations-select-projection.html`. Scratch
+directory `.scratch-backend-151/` (created under the repo root, not
+`/tmp`) held only throwaway `node` verification scripts with no sensitive
+content; deleted before finishing this round.
+
+Candidates spotted but not picked this round, still worth checking fresh
+next time: SQL Server's `MERGE` statement as that engine's own upsert
+equivalent (named since Lesson 149, still not shown); the rest of today's
+"Limitations" list beyond the navigation case — no original-value
+retrieval after an `UPDATE`/`DELETE`, no batching multiple `ExecuteUpdate`/
+`ExecuteDelete` calls into one round trip, single-table-only statements,
+relational-providers-only support — each named in today's Scope line but
+none demonstrated. HATEOAS (Lesson 97), checked twice already (Lessons
+141, 142) and rejected both times on a thin-C#-angle basis, remains worth
+retiring as a standing candidate unless picked deliberately as a
+cold-start C# feature. Go's `select`-statement arbitration rules and
+Lesson 49's dead-letter queues remain deferred for the same reasons prior
+rounds have recorded, unchanged by this round since no fresh grep sweep
+was run on them.

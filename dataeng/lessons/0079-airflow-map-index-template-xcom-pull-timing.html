@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 79 · map_index_template from a return value: why xcom_pull on yourself reads None</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">Data Pipelines · Day 79 · ~20 min · 4 Dec 2026</p>
+<h1>map_index_template from a return value: why xcom_pull on yourself reads None</h1>
+<p class="byline">Today's tangible win: closing Day 73's last open follow-up — templating <code>map_index_template</code> from a task's own return value, not just its input <code>op_kwargs</code> — by building the version that looks obviously right and watching it fail for a precise, source-confirmed reason, then shipping the one shape that actually works: a mapped task's label built from its <em>upstream's</em> already-pushed return value instead of its own.</p>
+
+<div class="callout"><strong>Before today — confirm Day 73's DAG still parses:</strong> today edits <code>dags/city_sla_check.py</code> again, on top of Day 73's <code>map_index_template</code> keyword — it touches nothing else in the file.
+<pre><code>AIRFLOW_HOME="$(pwd)/airflow_home" uv run --with "apache-airflow==3.3.1" airflow dags list-import-errors</code></pre>
+Expected: <code>No data found</code>. If <code>check_city_sla</code> doesn't already carry <code>map_index_template="{{ task.op_kwargs['city'] }}"</code> from Day 73, build that first — today replaces that one string, it doesn't introduce the mechanism from scratch.</div>
+
+<h2>1 · The follow-up five lessons kept naming and none closed</h2>
+<p>Day 73 built <code>map_index_template</code> against <code>op_kwargs</code> — input arguments, known before the task body ever runs — and named the obvious next question in its own scope line: could the same label be built from the task's own <em>output</em> instead? Days 74, 75, 77 and 78 each repeated the same open line almost verbatim without touching it. The reason it looked worth doing: Day 73's own source-reading already found that <code>map_index_template</code> renders <strong>twice</strong> — once early, best-effort, before the task body runs, and once again after it finishes — and documented that the second render exists <em>specifically</em> for templates that need the task's own result. That is a real, published claim. Today tests it directly against <code>check_city_sla</code>, the same task Days 69, 71, 73 and 75 have each built on.</p>
+<p><code>check_city_sla</code> (Day 73's version) returns a plain <code>dict</code> from its TODO body — imagine it finished, returning <code>{"city": "Hanoi", "verdict": "breach"}</code> or <code>{"city": "Hanoi", "verdict": "ok"}</code>. A far more useful Grid-view label than the city name alone would be <code>Hanoi: breach</code> — readable at a glance, no log needed. The obvious way to template that: pull the task's own return value by key, inside its own <code>map_index_template</code>.</p>
+
+<h2>2 · Build: the version that looks right</h2>
+<p>In <code>food-delivery-pipeline</code>, edit <code>dags/city_sla_check.py</code>, changing only <code>check_city_sla</code>'s decorator keyword from Day 73's <code>op_kwargs</code> template to one reading its own future <code>xcom_pull</code>:</p>
+<pre><code><span class="kw">@task</span>(map_index_template=<span class="str">"{{ ti.xcom_pull(task_ids=ti.task_id, map_indexes=ti.map_index)['city'] }}: {{ ti.xcom_pull(task_ids=ti.task_id, map_indexes=ti.map_index)['verdict'] }}"</span>)  <span class="cm"># today's attempt</span>
+<span class="kw">def</span> check_city_sla(city: <span class="kw">str</span>, min_orders: <span class="kw">int</span>, threshold_minutes: <span class="kw">int</span>) -&gt; <span class="kw">dict</span>:
+    <span class="cm"># TODO: unchanged from Day 71/73 -- query mart_delivery_sla for this city;</span>
+    <span class="cm"># return {"city": city, "verdict": "breach" or "ok"}</span>
+    ...</code></pre>
+<p><code>ti</code> is already in the Jinja context every templated field gets — Day 19's <code>{{ ds }}</code> and today's own <code>{{ task.op_kwargs[...] }}</code> both come from the same context dict — and <code>xcom_pull(task_ids=ti.task_id, map_indexes=ti.map_index)</code> is the ordinary, documented way any task reads a value by naming exactly which task instance pushed it: itself, by task ID and its own map index. Nothing here looks unusual; it reads like templating from input, one hop further downstream.</p>
+
+<h2>3 · Reading the execution source to find out why it doesn't work</h2>
+<p>Reading the installed <code>apache-airflow==3.3.1</code> package's own <code>airflow.sdk.execution_time.task_runner</code> module directly — the same module Day 73 read for the double-render claim — shows the actual order of operations inside one task instance's run, not just the two render calls in isolation:</p>
+<pre><code>result = _execute_task(context=context, ti=ti, log=log)   <span class="cm"># 1. the function body runs; its dict return value lives only in `result`</span>
+...
+ti.rendered_map_index = _render_map_index(context, ti=ti, log=log)   <span class="cm"># 2. SECOND render — happens here</span>
+...
+_push_xcom_if_needed(result, ti, log)   <span class="cm"># 3. `result` is pushed to XCom — happens AFTER step 2, not before</span></code></pre>
+<p><code>_render_map_index</code> renders <code>context.get("map_index_template")</code> with plain Jinja against <code>context</code> — the same context dict used throughout the whole task run, never updated with <code>result</code> as a key. <code>ti.xcom_pull(...)</code> is not a read of some in-memory Python value; it is a real call to Airflow's XCom backend (confirmed by reading <code>RuntimeTaskInstance.xcom_pull</code>'s own signature, which takes <code>task_ids</code>, <code>map_indexes</code> and talks to the API server, not to any local variable). At the moment the second render fires — line 2 above — that backend has no row for this task instance's return value yet, because <code>_push_xcom_if_needed</code>, line 3, hasn't run. <code>xcom_pull</code> on yourself inside <code>map_index_template</code> queries a row that will exist one line later and returns <code>None</code> every time, regardless of what the task actually returned.</p>
+<div class="callout">This sharpens, rather than contradicts, Day 73's own "the double-render exists for templates needing the task's own return value" claim. That claim is still true — but "the task's own return value" there means data already visible to <em>other</em> context fields by the second render (a pushed <code>XCom</code> row from any task that finished earlier, or a value set some other way before <code>_execute_task</code> returns), not a same-instance <code>xcom_pull</code> racing its own not-yet-run push. The specific shape this lesson's draft tried — "read my own result via xcom_pull, inside my own template" — is the one combination the ordering above rules out, confirmed by reading the three call sites in their actual sequence rather than assuming the double-render covers every return-value case equally.</div>
+
+<h2>4 · Build: the shape that actually works — label from the upstream's already-pushed value</h2>
+<p><code>list_city_configs</code> is a different task instance, and it has already run — and already been pushed to XCom — by the time any <code>check_city_sla</code> instance starts, let alone finishes. A template on <code>check_city_sla</code> reading <em>that</em> task's return value hits no ordering problem at all, because the push this lesson's Section 3 traced already happened in a previous task's own run, not this one's. It is less interesting data (the full city-config list, not this instance's own verdict), but it is a genuine, working return-value template — not an input argument, and not the same-instance trap above:</p>
+<pre><code><span class="kw">@task</span>(map_index_template=<span class="str">"{{ task.op_kwargs['city'] }} (of {{ ti.xcom_pull(task_ids='list_city_configs') | length }} cities)"</span>)
+<span class="kw">def</span> check_city_sla(city: <span class="kw">str</span>, min_orders: <span class="kw">int</span>, threshold_minutes: <span class="kw">int</span>) -&gt; <span class="kw">dict</span>:
+    <span class="cm"># TODO: unchanged from Day 71/73</span>
+    ...</code></pre>
+<p>Here <code>ti.xcom_pull(task_ids='list_city_configs')</code> names a task that is not this one, with no <code>map_indexes</code> needed since <code>list_city_configs</code> was never mapped — and that row has existed since before <code>check_city_sla</code> was even expanded. Both the early and late render see it identically, since nothing about it changes across this instance's own run. This is the real, buildable closure of Day 73's follow-up: a <code>map_index_template</code> genuinely built from a return value, not an input — just not the same task's own, which Section 3 showed cannot work by construction.</p>
+
+<h2>5 · Verify</h2>
+<pre><code>AIRFLOW_HOME="$(pwd)/airflow_home" uv run --with "apache-airflow==3.3.1" airflow dags list-import-errors
+AIRFLOW_HOME="$(pwd)/airflow_home" uv run --with "apache-airflow==3.3.1" python3 -c "
+from airflow.models import DagBag
+bag = DagBag(dag_folder='dags')
+t = bag.dags['city_sla_check'].get_task('check_city_sla')
+print('map_index_template:', t.map_index_template)
+"</code></pre>
+<p>Expected — the parse accepts the new template string with no error, the same "changes a label only" structural confirmation Day 73 ran:</p>
+<pre><code>map_index_template: {{ task.op_kwargs['city'] }} (of {{ ti.xcom_pull(task_ids='list_city_configs') | length }} cities)</code></pre>
+<p>To confirm the actual claim about ordering — not just that the string parses — simulate both templates against the real sequence Section 3 read, standing in for the XCom backend with a plain dict that is empty until "pushed":</p>
+<pre><code>uv run --with jinja2 python3 -c "
+from jinja2 import Environment
+
+env = Environment()
+xcom_backend = {}  <span class="cm"># empty until _push_xcom_if_needed runs</span>
+
+<span class="cm"># the attempt from Section 2: xcom_pull on this same instance, BEFORE its own push</span>
+self_template = env.from_string(
+    &quot;{{ xcom.get('check_city_sla') }}&quot;
+)
+print('self-pull before push:', self_template.render(xcom=xcom_backend))
+
+<span class="cm"># line 3's push finally happens</span>
+xcom_backend['check_city_sla'] = {'city': 'Hanoi', 'verdict': 'breach'}
+xcom_backend['list_city_configs'] = [1, 2, 3, 4]  <span class="cm"># pushed by an earlier task, long before this one ran</span>
+
+<span class="cm"># Section 4's working shape: xcom_pull on a DIFFERENT, already-finished task</span>
+upstream_template = env.from_string(
+    &quot;{{ xcom.get('list_city_configs') | length }} cities&quot;
+)
+print('upstream pull, same render point:', upstream_template.render(xcom=xcom_backend))
+"</code></pre>
+<p>Expected:</p>
+<pre><code>self-pull before push: None
+upstream pull, same render point: 4 cities</code></pre>
+<p>Both renders happen at the identical point in the simulated sequence — right where the real second <code>_render_map_index</code> call sits, before <code>_push_xcom_if_needed</code> for <em>this</em> instance, but long after <code>list_city_configs</code>' own push. The first line reads <code>None</code> for exactly the reason Section 3 named; the second reads the real count, because that row was never waiting on anything from this instance's own run. Commit the edited <code>dags/city_sla_check.py</code> with Section 4's working template, not Section 2's.</p>
+
+<div class="interview">
+<p><strong>Q: "Can map_index_template show a mapped task's own result in the label?"</strong> A strong answer, out loud: <em>"Not by pulling its own XCom from inside its own template — I checked. map_index_template renders twice: once early, best-effort, and once after the task body finishes, specifically so a template needing the task's own output can still resolve correctly. But I read the actual execution order in the installed Airflow package, and the second render happens before that instance's own return value is pushed to XCom — xcom_pull is a real query against the XCom backend, not a read of some in-memory result variable, so pulling your own task_id and map_index at that point always returns None, no matter what you actually returned. What does work is templating from a different, already-finished task's return value — an upstream task's XCom row exists well before this instance even starts, so there's no ordering problem there. The practical rule: the double-render buys you a template built from someone else's already-pushed result, not a shortcut to your own."</em> The signal: having actually traced the three call sites in order rather than trusting the "renders twice for return-value templates" claim as covering every case, and knowing xcom_pull is a backend query, not a local variable read.</p>
+</div>
+
+<h2>Scope line</h2>
+<p>This lesson covers templating <code>map_index_template</code> from a return value via <code>ti.xcom_pull(...)</code>, on the same <code>check_city_sla</code> task Days 69-75 built, and the specific ordering reason a same-instance self-pull reads <code>None</code>: the second render (<code>_render_map_index</code>) runs before that instance's own <code>_push_xcom_if_needed</code>, confirmed by reading all three call sites' relative order in the installed package's source, not merely the existence of the double-render. It closes Day 73's follow-up with the one shape that genuinely works — reading an upstream, already-finished task's return value — rather than declaring the follow-up impossible outright. It does not cover whether a later Airflow version changes this ordering (not checked — this course pins 3.3.1 per <code>MISSION.md</code>, and this finding is this version's behavior, not a documented guarantee), does not build a retry or deferred-render workaround for the self-pull case (a real, named, unbuilt follow-up, not today's scope), and does not touch Day 71's still-standing <code>list_city_configs()</code> TODO (a real query against <code>stg_orders</code>, still hardcoded). No pandas, no Python-language teaching, no API/idempotency re-derivation — today's new code is one Jinja template string and one scratch simulation script, the same two tools Day 73 already used for this exact task. No live Airflow scheduler or metadata database was reachable this sandbox round (the standing <code>airflow db migrate</code>/<code>airflow dags test</code> approval gate, now forty-five rounds, 35-79), so the real backend-timing claim rests on reading the installed package's own source for all three call sites' order, plus a hand-built Jinja simulation that mirrors that exact sequence — not a live task instance actually proving it by running.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory — no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="Confirmed this round by reading the installed apache-airflow==3.3.1 package's own task_runner module and lining up all three calls in their actual order: _execute_task runs and returns `result`, then the second _render_map_index call fires, and only after that does _push_xcom_if_needed(result, ...) actually write the XCom row. A same-instance xcom_pull at render time queries a row that does not exist until one step later, so it reads None regardless of what the task returned.">
+    <p class="stem">Why does <code>ti.xcom_pull(task_ids=ti.task_id)</code> read <code>None</code> inside a task's own <code>map_index_template</code>?</p>
+    <button class="opt" data-ok>its own XCom push runs after that render</button>
+    <button class="opt">map_index_template never runs any Jinja logic at all</button>
+    <button class="opt">xcom_pull cannot ever target a task's own id</button>
+  </div>
+  <div class="q" data-why="list_city_configs is a separate, upstream task instance that has already run -- and already had its own return value pushed to XCom -- well before check_city_sla even starts, let alone finishes. The ordering problem Section 3 found only applies to a task pulling its own not-yet-pushed value; pulling a different, already-finished task's value has nothing left to wait for.">
+    <p class="stem">Why does <code>ti.xcom_pull(task_ids='list_city_configs')</code> work fine inside <code>check_city_sla</code>'s own template?</p>
+    <button class="opt" data-ok>that task's own XCom push already finished before</button>
+    <button class="opt">xcom_pull always skips the real backend and returns</button>
+    <button class="opt">list_city_configs shares one map index with this one</button>
+  </div>
+  <div class="q" data-why="Day 73 found that map_index_template renders twice and reasoned the second render exists for templates needing the task's own return value. That claim is correct for data pushed by any earlier-finished task, but today's reading of the three call sites in sequence shows it does not cover a same-instance self-pull, since that instance's own push happens strictly after its own second render -- a sharper, source-confirmed version of the original claim, not a contradiction of it.">
+    <p class="stem">How does today's finding relate to Day 73's own "double-render exists for return-value templates" claim?</p>
+    <button class="opt" data-ok>it sharpens which return-value case that claim covers</button>
+    <button class="opt">it proves Day 73's entire double-render claim wrong</button>
+    <button class="opt">it shows map_index_template never reads any XCom data</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> Airflow's own <a href="https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/dynamic-task-mapping.html">Dynamic Task Mapping</a> doc, this course's citation since Day 69 and reused by Days 71, 73 and 75 for other sections of the same page, documents <code>map_index_template</code>'s existence but not the exact push-versus-render ordering this lesson traces — that distinction came from reading the installed <code>apache-airflow==3.3.1</code> package's own <code>airflow.sdk.execution_time.task_runner</code> module directly (the two <code>_render_map_index</code> call sites and <code>_push_xcom_if_needed</code>, read in their actual call order), the same technique Day 73 used for the double-render finding itself. Not fetched live this round (no working <code>WebFetch</code> tool, the same recurring gap Days 17, 23, 26, 31, 34, 35, 45, 54, 56, 69, 71, 73 and 75 each hit) — confirm the doc's own wording on <code>map_index_template</code> against the live page before relying on today's ordering claim in a real DAG on a future Airflow version.</p>
+
+<p class="next">New terms today are added to the <a href="../reference/glossary.html">glossary</a> under Day 79.<br>
+<strong>Next up:</strong> this round closed Day 73's last open follow-up (templating <code>map_index_template</code> from a return value), the one named across Days 73, 74, 75, 77 and 78 that had gone longest without attention, per Day 78's own instruction to weigh Kafka or Airflow next. Left open and named again: a same-instance self-pull workaround (deferred render, or reading <code>result</code> some other way before the second render fires — a real, unbuilt follow-up), whether a future Airflow version changes this push/render ordering, and Day 71's still-hardcoded <code>list_city_configs()</code> TODO. The still-standing, unbuilt items from recent rounds remain open too: <code>replay_dead_letters.py</code>'s exit-code gap (Day 77), Day 70's dbt composite-key constraint (still blocked, no genuine composite-key table in this project), and folding Day 78's new Hooks and operations citation into <code>RESOURCES.md</code> properly. The <code>airflow db migrate</code>/<code>airflow dags test</code> approval-gate block remains the standing, unresolved environment limitation (now forty-five rounds, 35-79) — still worth a human granting it once. With today's round, Airflow has had the most recent fresh-gap attention; a future round's gap-scan should weigh dbt or Kafka next, or whichever named follow-up or learner signal turns up first, rather than assuming any one of the three by default.<br><br>
+💬 Anything unclear — why xcom_pull queries a backend instead of a local variable, or what a real deferred-render fix for the self-pull case would look like? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

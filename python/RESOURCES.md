@@ -127,6 +127,8 @@ authors for *why*. Cite inline; each lesson recommends exactly one primary sourc
   Use for: Day 125 — `filecmp.cmp()`'s `shallow` parameter, the default `shallow=True`'s stat-signature-only coincidental-match trap, `filecmp.dircmp` for sorting a directory-tree comparison into `left_only`/`right_only`/`same_files`/`diff_files`, and `filecmp.cmpfiles()` for checking one explicit list of shared filenames.
 - [Docs: `gzip`](https://docs.python.org/3/library/gzip.html)
   Use for: Day 126 — `gzip.open()`'s drop-in `open()`-shaped interface for reading/writing a `.gz` file in text or binary mode, the `compresslevel` speed/size trade-off, and the one-shot `gzip.compress()`/`gzip.decompress()` functions for in-memory bytes with no file involved, including `gzip.BadGzipFile` on malformed input.
+- [Docs: `platform`](https://docs.python.org/3/library/platform.html) · [`sys.platform`](https://docs.python.org/3/library/sys.html#sys.platform)
+  Use for: Day 128 — `platform.system()`'s normalized, title-cased OS name vs. `sys.platform`'s terser, historically quirky lowercase string (`'win32'` even on 64-bit Windows); `platform.machine()`/`release()`/`uname()` for architecture and kernel/OS version detail; `python_version()`/`python_version_tuple()`/`python_implementation()` for the running interpreter itself; and `platform.platform()` as a human-readable one-line fingerprint never meant to be parsed by code.
 - [PEP 8 — Style Guide for Python Code](https://peps.python.org/pep-0008/)
   Use for: naming and layout conventions, so written code looks like the ecosystem's.
 

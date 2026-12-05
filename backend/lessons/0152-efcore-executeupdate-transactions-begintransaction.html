@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 152 · ExecuteUpdate runs alone -- BeginTransaction is how you group it with others</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+<p class="kicker">Backend Foundations · Lesson 152 · ~20 min</p>
+<h1>ExecuteUpdate runs alone -- BeginTransaction is how you group it with others</h1>
+<p class="byline">Lessons 149-151 kept repeating one phrase in passing: <code>ExecuteUpdate</code> has "no implicit transaction." Lesson 120 separately named <code>BeginTransactionAsync()</code> as EF Core's manual transaction control, without showing it. Both loose threads tie off today: what "no implicit transaction" actually costs you, and the one call that fixes it.</p>
+
+<h2>1 · Every ExecuteUpdate call is its own transaction, whether you asked for that or not</h2>
+<p>Say a cleanup routine needs two separate updates to land together -- hide low-rated blogs, then zero their rating -- plus a normal tracked edit to one specific blog, all via <code>SaveChangesAsync</code> right after:</p>
+<pre><code><span class="kw">await</span> context.Blogs.Where(b =&gt; b.Rating &lt; <span class="dv">3</span>)
+    .ExecuteUpdateAsync(setters =&gt; setters.SetProperty(b =&gt; b.IsVisible, <span class="kw">false</span>));
+<span class="kw">await</span> context.Blogs.Where(b =&gt; b.Rating &lt; <span class="dv">3</span>)
+    .ExecuteUpdateAsync(setters =&gt; setters.SetProperty(b =&gt; b.Rating, <span class="dv">0</span>));
+
+<span class="kw">var</span> blog = <span class="kw">await</span> context.Blogs.SingleAsync(b =&gt; b.Name == <span class="st">"SomeBlog"</span>);
+blog.Rating += <span class="dv">2</span>;
+<span class="kw">await</span> context.SaveChangesAsync();</code></pre>
+<p>Per Microsoft's own docs: "each <code>ExecuteUpdate</code> call causes a single SQL <code>UPDATE</code> to be sent to the database. Since no transaction is created, if any sort of failure prevents the second <code>ExecuteUpdate</code> from completing successfully, the effects of the first one are still persisted to the database." All four operations above -- two <code>ExecuteUpdate</code> calls, a query, and <code>SaveChanges</code> -- "each execute within their own transaction." If the second call fails, the first one's effect is already committed and stays that way. Lesson 120's own <code>SaveChanges</code> implicit transaction wraps every pending tracked change into one commit-or-rollback unit automatically; <code>ExecuteUpdate</code> never joins that unit, and doesn't get one of its own either.</p>
+<div class="callout"><strong>Frontend-habit trap:</strong> this is not like a form's "unsaved changes" state, where everything you typed sits in memory until one final submit either lands or doesn't. Each <code>ExecuteUpdate</code> call is already a committed database write by the time the next line of C# runs -- there is no pending, undoable batch sitting in between them the way there is before a form's submit button is pressed.</div>
+
+<h2>2 · BeginTransaction: the one call that groups them back together</h2>
+<p>The docs' own fix is Lesson 120's previously-unshown method, <dfn data-en="a DatabaseFacade method that starts a database transaction by hand and returns an object representing it -- every subsequent ExecuteUpdate, ExecuteDelete, raw SQL call, or SaveChanges made through that same DbContext joins that one transaction, until the caller explicitly calls Commit() or Dispose()s without committing (which rolls back); the one way to group several otherwise-separate ExecuteUpdate/ExecuteDelete calls, each normally its own transaction, into a single commit-or-rollback unit" data-vn="BeginTransaction (giữ nguyên) — method của DatabaseFacade, tự mở 1 transaction bằng tay, trả về object đại diện transaction đó -- mọi ExecuteUpdate/ExecuteDelete/raw SQL/SaveChanges gọi sau đó qua cùng DbContext đều nằm trong transaction này, tới khi gọi Commit() hoặc Dispose() mà chưa commit (tự rollback); đây là cách duy nhất để gom nhiều lệnh ExecuteUpdate/ExecuteDelete (mỗi lệnh vốn tự là 1 transaction riêng) lại thành 1 đơn vị commit-hoặc-rollback chung">BeginTransaction</dfn>, called directly on <code>context.Database</code>:</p>
+<pre><code><span class="kw">using</span> (<span class="kw">var</span> transaction = context.Database.BeginTransaction())
+{
+    context.Blogs.ExecuteUpdate(<span class="cm">/* some update */</span>);
+    context.Blogs.ExecuteUpdate(<span class="cm">/* another update */</span>);
+
+    transaction.Commit();
+}</code></pre>
+<p>Once <code>BeginTransaction()</code> returns, every subsequent call made through that same <code>context</code> -- another <code>ExecuteUpdate</code>, an <code>ExecuteDelete</code>, even a later <code>SaveChangesAsync</code> -- joins that one open transaction instead of getting its own. Nothing is durable until <code>transaction.Commit()</code> runs; skip it (an exception thrown inside the <code>using</code> block, say) and disposing the transaction without committing rolls every one of those calls back, same as any other transaction. This is the only option the docs name for grouping multiple <code>ExecuteUpdate</code>/<code>ExecuteDelete</code> calls into one all-or-nothing unit -- there is no batching flag or combined-call overload that does it for you.</p>
+
+<h2>3 · Same tool, same job, new caller</h2>
+<p>Nothing new is happening at the database layer here. A transaction is still Lesson 6's same <code>BEGIN</code> ... <code>COMMIT</code>/<code>ROLLBACK</code> boundary either way; what changes is who opens it. <code>SaveChangesAsync</code> opens and closes its own implicit one around whatever the change tracker is holding (Lesson 120). <code>context.Database.BeginTransaction()</code> opens one by hand, and keeps it open across whatever mix of <code>ExecuteUpdate</code>, <code>ExecuteDelete</code>, and tracked <code>SaveChanges</code> calls the caller chooses to run before explicitly committing it.</p>
+
+<table class="cmp">
+<thead><tr><th></th><th>SaveChanges's own transaction (Lesson 120)</th><th>BeginTransaction (today)</th></tr></thead>
+<tbody>
+<tr><th>Who opens it</th><td>EF Core itself, inside the call</td><td>the caller, by hand, before any writes</td></tr>
+<tr><th>What it covers</th><td>only that one call's pending tracked changes</td><td>every write issued on that context until Commit()</td></tr>
+<tr><th>ExecuteUpdate/ExecuteDelete included?</th><td>never -- they bypass the tracker entirely</td><td>yes, if issued after BeginTransaction and before Commit()</td></tr>
+</tbody>
+</table>
+
+<h2>Scope line</h2>
+<p>This lesson covers why each <code>ExecuteUpdate</code>/<code>ExecuteDelete</code> call commits on its own with no implicit transaction, and <code>context.Database.BeginTransaction()</code> as the one documented way to group several of them (or mix them with a tracked <code>SaveChanges</code>) into a single commit-or-rollback unit. It does not cover the async <code>BeginTransactionAsync()</code> overload's own cancellation-token parameter, nested/savepoint-based transaction control from inside an already-open one (Lesson 92's savepoints, from the SQL side), or the remaining items on the docs' own "Limitations" list -- no original-value retrieval after an update/delete, no batching multiple calls into one round trip, single-table-only statements, relational-providers-only support -- each still open for a future lesson.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory, with no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="Per the docs, each ExecuteUpdate call causes its own SQL UPDATE with no implicit transaction wrapping it, so if a second ExecuteUpdate call fails afterward, the first one's effect is already committed and stays that way -- it does not get rolled back automatically.">
+    <p class="stem">Two <code>ExecuteUpdate</code> calls run back to back; the second one fails. What happens to the first one's write?</p>
+    <button class="opt" data-ok>it stays committed already, with no automatic rollback at all</button>
+    <button class="opt">it rolls back right away, matching the second call's failure</button>
+    <button class="opt">it pauses midway, quietly waiting on that second call there</button>
+    <button class="opt">it silently retries itself one more time, right away now</button>
+  </div>
+  <div class="q" data-why="The docs name context.Database.BeginTransaction() as the explicit way to wrap multiple operations -- including multiple ExecuteUpdate/ExecuteDelete calls, or a mix with SaveChanges -- into a single transaction, committed by calling transaction.Commit() once every call inside it has run.">
+    <p class="stem">How do you group two separate <code>ExecuteUpdate</code> calls into one commit-or-rollback unit?</p>
+    <button class="opt" data-ok>open a fresh one with context.Database.BeginTransaction first, by hand</button>
+    <button class="opt">pass both lambda setters into one single ExecuteUpdate call</button>
+    <button class="opt">call SaveChangesAsync twice, right after each ExecuteUpdate call finishes</button>
+    <button class="opt">rename both calls so that EF Core batches them</button>
+  </div>
+  <div class="q" data-why="SaveChanges's own implicit transaction, from Lesson 120, only ever wraps that one call's own pending tracked changes -- it has no interaction with ExecuteUpdate or ExecuteDelete at all, since both bypass the change tracker entirely, same ground rule Lesson 149 already established.">
+    <p class="stem">Does <code>SaveChanges</code>'s own implicit transaction (Lesson 120) ever cover an <code>ExecuteUpdate</code> call made nearby?</p>
+    <button class="opt" data-ok>no -- that implicit transaction only covers its own tracked changes</button>
+    <button class="opt">yes -- any nearby ExecuteUpdate call always joins it automatically too</button>
+    <button class="opt">yes, but only when both calls happen to target one table</button>
+    <button class="opt">yes, but only across two entirely separate DbContext instances right now</button>
+  </div>
+  <div class="q" data-why="Skipping transaction.Commit() -- for instance because an exception is thrown inside the using block -- means the transaction object is disposed without ever having been committed, which rolls back every write issued through it, same as any other uncommitted transaction.">
+    <p class="stem">Inside a <code>BeginTransaction()</code> block, what happens if <code>transaction.Commit()</code> is never reached?</p>
+    <button class="opt" data-ok>every write issued through that transaction gets rolled back today</button>
+    <button class="opt">every write issued through that transaction simply commits anyway now</button>
+    <button class="opt">only the very first write inside that block gets committed</button>
+    <button class="opt">the connection itself quietly retries the whole block once more</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> <a href="https://learn.microsoft.com/en-us/ef/core/saving/execute-insert-update-delete">Microsoft Learn: ExecuteUpdate and ExecuteDelete — EF Core</a> — confirmed live via <code>WebFetch</code> before writing (the same page Lessons 149-151 cited; today's lesson covers its "Transactions" section specifically, the "no implicit transaction" line those three lessons kept repeating but never demonstrated past). Lesson 120's own EF Core <code>SaveChanges</code>-transaction citation still covers the implicit-transaction side in full and names <code>BeginTransactionAsync()</code> without showing it; today shows it. Lesson 6's own transaction-mechanics citation still covers what a transaction boundary is at the database level and isn't re-derived here.</p>
+
+<p class="next">All new terms are in the <a href="../reference/glossary.html">glossary</a> — click any dotted term for a popup (English first, tiếng Việt second). <strong>Anything unclear? Ask your teacher</strong> — the agent that made this lesson. Ask in Vietnamese anytime; "tại sao" questions especially. Nếu chỗ nào chưa rõ, cứ hỏi lại bằng tiếng Việt cũng được.<br><br>
+<em>Next lesson:</em> open. Still no <code>lesson_completed</code>/quiz-outcome record exists for any lesson after 152 rounds — the honest next step remains a completion signal or a user-named track. Remaining candidates: the rest of the docs' own "Limitations" list (no original-value retrieval, no batching multiple calls, single-table-only, relational-providers-only), SQL Server's <code>MERGE</code> statement as that engine's own upsert equivalent (named since Lesson 149, still not shown), and the navigation/<code>Select</code>-projection case Lesson 151 already covered in full. HATEOAS (Lesson 97) and Go's <code>select</code>-statement arbitration / Lesson 49's dead-letter queues remain deferred, unchanged since no fresh grep sweep ran on them this round.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

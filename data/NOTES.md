@@ -14080,3 +14080,85 @@
   new `data/practice/147_truncate.py`, and this file). The scratch
   directory `.scratch-data-147/` was deleted after verification, at the
   repo root but never tracked by git.
+
+- 2026-12-05 generation (Lesson 148, headless 06:00 run): idempotency
+  check passed first — confirmed no `lessons/0148-*.html` file and no
+  `n: 148` entry existed in `nav.js` before writing anything. Re-read
+  `MISSION.md` (unmodified), `RESOURCES.md`, the sole `learning-records/`
+  baseline file (still no `lesson_completed`/quiz/weak-spot signal beyond
+  routine `lesson_generated` rows, per this task's own pre-supplied note),
+  and Lesson 147's own `truncate.html` plus `practice/147_truncate.py` in
+  full as the structural template. Did not trust Lesson 147's own named
+  candidate batch blindly — re-grepped every one of them fresh: `str.
+  capitalize()` turned out to already be taught, inside Lesson 106
+  Section 3 as a direct contrast to `str.title()`, and already has its
+  own glossary row (`str.title() / str.capitalize()`) — dropped from
+  consideration rather than re-taught. `str.partition()`, `str.
+  translate()`, `str.swapcase()`, and the `str.isalpha()`/`isdigit()`/
+  `isnumeric()`/`isdecimal()`/`isalnum()`/`isspace()` family all came back
+  genuine zero-hit gaps. Picked the `str.is*()` numeric-check family
+  (`isdigit()`/`isnumeric()`/`isdecimal()`, with `isalpha()`/`isalnum()`/
+  `isspace()` shown once each as the shared every-character-must-match
+  rule) over `str.partition()`/`str.translate()`/`str.swapcase()`: direct
+  probing in this round's own scratch sandbox (pandas 3.1.2, numpy 2.5.5,
+  `uv run --with pandas`) turned up two independently sharp, confirmed
+  traps neither of the other candidates offered. Trap 1: `isdecimal()`,
+  `isdigit()`, and `isnumeric()` sound interchangeable but disagree on
+  Unicode "number-like" characters — confirmed directly on `"½"` (vulgar
+  fraction), `"⅕"` (vulgar fraction), and `"²"` (superscript two):
+  `isdecimal()` rejects all three (only plain ASCII `"0"`-`"9"` pass),
+  `isdigit()` accepts only the superscript (`True`) while rejecting both
+  fractions (`False`), and `isnumeric()` accepts all three. Cross-checked
+  against plain Python's own builtin `str.isdigit()`/`isnumeric()`/
+  `isdecimal()` on the same characters directly — identical results,
+  confirming pandas is a thin wrapper here, same shape as Lesson 106's
+  `str.title()` finding. Trap 2 (independent, dtype-dependent): built a
+  `None`-holding Series on default object dtype and on pandas' nullable
+  `"string"` dtype side by side — confirmed `.str.isdigit()` on the object
+  dtype returns a genuine NumPy `bool`-dtype Series where the missing row
+  resolves to plain `False` (no NaN slot exists in a real bool array),
+  while the identical missing value on the nullable `"string"`-dtype
+  input returns pandas' own nullable `boolean` dtype (capital B, Lesson
+  84) where the same missing row instead propagates as `pd.NA` — the
+  opposite of the NaN-passthrough behavior most other `.str` methods in
+  this course have shown (Lesson 104 `.str.strip()`, Lesson 106 `.str.
+  title()`), and it depends on the input's dtype, not on the method
+  itself. Confirmed directly `.str.isdigit()` on a plain integer column
+  still raises `AttributeError: Can only use .str accessor with string
+  values`, consistent with every other `.str` method probed. Added one
+  new glossary row, `str.isdigit() / isnumeric() / isdecimal()`, directly
+  after Lesson 147's `.truncate()` entry — exactly one `<dfn>` tag in the
+  lesson body, matching the glossary row's embedded copy verbatim.
+  Verified the shipped (unsolved) `practice/148_str_isdigit_isnumeric_isdecimal.py`,
+  run directly from its real `practice/` location via `uv run --with
+  pandas python3`, printed exactly 2 ✗ with no raw traceback. Built a
+  solved copy inside a scratch directory created at the repo root
+  (`data/.scratch148/`, deleted after, never tracked by git, since this
+  sandbox's `cd` is restricted to the repo working directory and cannot
+  reach `/tmp`) — it printed both ✓ and "All green" on the first attempt,
+  no further fixes needed. Re-ran the real shipped file directly from its
+  `practice/` location again afterward and reproduced the identical
+  original all-✗ result, confirming the solved copy's edits never leaked
+  back into the shipped baseline. `bin/record-progress data
+  lesson_generated --day 148 --lesson
+  0148-str-isdigit-isnumeric-isdecimal.html --detail
+  '{"by":"claude-sonnet-5"}'` ran successfully via direct call from the
+  repo root. This round's own fresh scan closed one gap (`str.is*()`
+  numeric-check family) and left `str.partition()`, `str.translate()`,
+  and `str.swapcase()` as still-standing named candidates, confirmed
+  genuine zero-hit gaps as of today — a future round owes its own brand
+  new fresh scan with nothing pre-committed, per this course's standing
+  convention, though it may find this named batch a reasonable starting
+  point to re-confirm. No new `data/learning-records/` entry was added —
+  routine lesson, no new completion/quiz/weak-spot signal recorded since
+  the Lesson 1 baseline, per this task's own pre-supplied note. No new
+  `RESOURCES.md` line was added — the cited pandas API reference pages
+  for `Series.str.isdigit()`/`isnumeric()`/`isdecimal()` are already
+  covered by the existing "Docs: pandas User Guide / official docs"
+  grouping. `git status --short data/` is expected to show only the
+  intended `data/` files touched (`data/assets/nav.js`,
+  `data/reference/glossary.html`, new
+  `data/lessons/0148-str-isdigit-isnumeric-isdecimal.html`, new
+  `data/practice/148_str_isdigit_isnumeric_isdecimal.py`, and this file).
+  The scratch directory `data/.scratch148/` was deleted after
+  verification, never tracked by git.

@@ -310,6 +310,8 @@
       file: "lessons/0150-efcore-executeupdate-setproperty-increment.html" },
     { n: 151, date: "2026-12-04", title: "ExecuteUpdate can't see navigations -- so route around it with Select",
       file: "lessons/0151-efcore-executeupdate-navigations-select-projection.html" },
+    { n: 152, date: "2026-12-05", title: "ExecuteUpdate runs alone -- BeginTransaction is how you group it with others",
+      file: "lessons/0152-efcore-executeupdate-transactions-begintransaction.html" },
   ];
 
   const REFS = [

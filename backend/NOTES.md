@@ -13614,3 +13614,131 @@ cold-start C# feature. Go's `select`-statement arbitration rules and
 Lesson 49's dead-letter queues remain deferred for the same reasons prior
 rounds have recorded, unchanged by this round since no fresh grep sweep
 was run on them.
+
+## 2026-12-05 — Lesson 152: ExecuteUpdate runs alone -- BeginTransaction groups it with others
+
+Headless run, automated 06:00 daily-lesson invocation. Idempotency
+confirmed first: no `lessons/0152-*.html` on disk and `nav.js`'s last
+entry was still `n: 151, date: "2026-12-04"` with no `n: 152` anywhere and
+no `2026-12-05` date present — safe to proceed. Read `MISSION.md`
+(unmodified), `RESOURCES.md`, all three `learning-records/` files (still
+none newer than Lesson 3), Lessons 149-151 in full for cross-reference,
+and the tail of `NOTES.md` for conventions. The orchestrator's own DB
+check (last 40 non-`lesson_generated` rows) found no
+`lesson_completed`/quiz/weak-spot signal for backend newer than what
+`NOTES.md` already reflects — paced as a normal sequential step from
+Lesson 151's own closing teaser, same as every recent round; no direct DB
+read attempted this round beyond that relayed check.
+
+Topic picked from two loose threads both still open after Lesson 151:
+Lessons 149-151 each repeated, in passing, that `ExecuteUpdate`/
+`ExecuteDelete` have "no implicit transaction," without ever showing what
+that costs or how to work around it; separately, Lesson 120's own
+`SaveChanges`-transaction citation named `BeginTransactionAsync()` as EF
+Core's manual transaction control, without demonstrating it. A fresh
+`WebFetch` of the same `learn.microsoft.com/en-us/ef/core/saving/
+execute-insert-update-delete` page Lessons 149-151 all cited confirmed
+verbatim the "Transactions" section: the worked example of two
+`ExecuteUpdate` calls plus a query plus `SaveChanges`, each said to
+"execute within their own transaction"; the exact sentence "each
+`ExecuteUpdate` call causes a single SQL `UPDATE` to be sent to the
+database. Since no transaction is created, if any sort of failure
+prevents the second `ExecuteUpdate` from completing successfully, the
+effects of the first one are still persisted to the database"; and the
+docs' own fix, `context.Database.BeginTransaction()` wrapping two
+`ExecuteUpdate` calls inside a `using` block followed by
+`transaction.Commit()`. Also fetched and quoted the full "Limitations"
+bullet list again (same four items Lesson 151 already named: no
+original-value retrieval, no batching, single-table-only,
+relational-providers-only) for this lesson's own Scope line, still naming
+them as open rather than demonstrating them. Did not re-check SQL Server
+`MERGE`, HATEOAS, Go's `select` arbitration, or the dead-letter-queue
+candidates via a fresh grep this round since today's pick was the clear,
+directly-named continuation of two standing threads; their status carries
+forward unchanged from Lesson 151's own notes.
+
+The lesson's two C# snippets (the four-sequential-calls example and the
+`BeginTransaction`/`Commit()` block) are direct transcriptions of the
+docs' own examples, not novel logic — not compiled in a `dotnet` scratch
+project this round. Confirmed directly this round (not just carried
+forward) that `timeout 15 dotnet --version` still hits an interactive
+approval gate with no user present to grant it — same judgment call as
+every round since Lesson 103, verified instead by close reading against
+the freshly fetched primary source, whose examples the snippets copy
+near-verbatim.
+
+First draft put the new `BeginTransaction` `<dfn>` tag inside a
+`<pre><code>` block (attached to the token `BeginTransaction` in the C#
+snippet) — a dedicated `node` scratch check confirmed this breaks the
+house rule Lesson 150 already fixed its own first draft against (no
+`dfn` inside `<pre>`, confirmed again for Lessons 1-151), so it was moved
+into the surrounding prose sentence instead, matching Lesson 151's own
+fix for the same mistake.
+
+Quiz word counts needed several rewrite-and-recount passes to converge,
+via a throwaway `node` scratch script (`/tmp/.scratch-backend-152/
+check.js`, written outside the repo this round — kept in `/tmp` rather
+than under the repo root as Lesson 151 did, since this round's sandbox
+allowed writing there directly): first mechanical count read Q1 10/11/
+11/10, Q2 6/9/8/12, Q3 11/10/12/9, Q4 9/8/10/9 — none uniform. Converged
+after multiple passes to exactly 10/10/10/10 (Q1), 9/9/9/9 (Q2), 11/11/
+11/11 (Q3), and 10/10/10/10 (Q4); exactly one `data-ok` and four options
+per question confirmed the same way. Other checks via the same script:
+tag balance clean on div/p/code/pre/h1/h2/em/strong/a/table/tr/td/th/
+thead/tbody/dfn/button/script (div 6/6, p 15/15, code 49/49, pre 2/2, h1
+1/1, h2 6/6, em 1/1, strong 3/3, a 2/2, table/tr/td/th/thead/tbody 1/1,
+4/4, 6/6, 6/6, 1/1, 1/1, dfn 1/1, button 16/16, script 3/3); the lesson's
+one `dfn` term (`BeginTransaction`) carries both `data-en=`/`data-vn=`;
+zero unescaped `&`; one `<!DOCTYPE html>`/`<html>`/`</html>`; three
+script tags in gloss/quiz/nav order; no `dfn` inside any `<pre>` block.
+
+Registered Lesson 152 in `nav.js` (date 2026-12-05, today's actual
+generation date) right after `n: 151`; a count of `{ n: ` entries
+confirmed exactly 152 total after the edit. Added one row to
+`glossary.html` — `BeginTransaction` — a duplicate-term grep confirmed no
+prior collision before adding, and a `<tr>` count (441 before, 442
+after) confirmed exactly one row added. No new `RESOURCES.md` line —
+same `learn.microsoft.com` page Lessons 149-151 already cited inline,
+not yet listed in `RESOURCES.md` itself, following that same precedent
+of citing EF-Core API docs inline in "Go deeper" rather than duplicating
+into `RESOURCES.md`. No new `learning-records/` file — the topic came
+from two standing named-but-unshown threads (Lessons 120 and 149-151),
+not a new observation about the learner; `learning-records/` still has
+no entry newer than Lesson 3.
+
+DB: `bin/record-progress backend lesson_generated --day 152 --lesson
+0152-efcore-executeupdate-transactions-begintransaction.html --detail
+'{"by":"claude-sonnet-5"}'` invoked directly from the repo root, per the
+standing instruction to avoid any `psql "$LEARNING_DB_URL"` pattern —
+succeeded on the first try: `recorded: backend/lesson_generated day=152
+lesson=0152-efcore-executeupdate-transactions-begintransaction.html`.
+
+`git status --short backend/` confirmed the round's diff is scoped to
+exactly `backend/assets/nav.js`, `backend/reference/glossary.html`, this
+`backend/NOTES.md` entry, and the new `backend/lessons/0152-
+efcore-executeupdate-transactions-begintransaction.html`. Scratch
+directory `/tmp/.scratch-backend-152/` held only a throwaway `node`
+verification script with no sensitive content and sits outside
+`backend/`, so it has no effect on this round's `git status` scope;
+attempted to delete it before finishing but this sandbox blocked the
+`rm` ("may only remove files from the allowed working directories for
+this session"), same restriction Lesson 149's notes already recorded —
+left in place.
+
+Candidates spotted but not picked this round, still worth checking fresh
+next time: SQL Server's `MERGE` statement as that engine's own upsert
+equivalent (named since Lesson 149, still not shown); the rest of the
+docs' "Limitations" list — no original-value retrieval after an update/
+delete, no batching multiple `ExecuteUpdate`/`ExecuteDelete` calls into
+one round trip, single-table-only statements, relational-providers-only
+support — each named again in today's Scope line but still none
+demonstrated; `BeginTransactionAsync()`'s own cancellation-token
+parameter and nested/savepoint-based transaction control from inside an
+already-open transaction (Lesson 92's savepoints, from the SQL side),
+both named in today's Scope line as not covered. HATEOAS (Lesson 97),
+checked twice already (Lessons 141, 142) and rejected both times on a
+thin-C#-angle basis, remains worth retiring as a standing candidate
+unless picked deliberately as a cold-start C# feature. Go's
+`select`-statement arbitration rules and Lesson 49's dead-letter queues
+remain deferred for the same reasons prior rounds have recorded,
+unchanged by this round since no fresh grep sweep was run on them.

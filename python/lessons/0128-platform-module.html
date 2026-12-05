@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 128 · platform: what OS and Python are actually running</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">Python Intensive · Lesson 128 · ~20 min · 5 Dec 2026</p>
+<h1><code>platform</code>: what OS and Python are actually running</h1>
+<p class="byline">Day 68's <code>subprocess</code> and Day 124's <code>stat.filemode()</code> both flagged the same gap in passing: some behavior differs by operating system, and code that wants to adapt needs to ask, in code, what it's actually running on. <code>sys.platform</code> gives a quick, terse answer; the standard library's <code>platform</code> module gives the full, readable one — OS name, OS release, machine architecture, and the exact Python build — all without shelling out to <code>uname</code> or parsing anything by hand.</p>
+
+<div class="callout"><strong>Bridge from SQL:</strong> this is like querying <code>version()</code> or a cloud warehouse's own <code>current_region()</code>/engine-version function — metadata about the engine running the query, not about any table in it. <code>platform</code> answers "what am I running on," never anything about the program's own data.</div>
+
+<h2>1 · <code>sys.platform</code> vs. <code>platform.system()</code></h2>
+<p><code>sys</code> (no import needed beyond the usual <code>import sys</code>) already carries one OS hint, and it's the one most real-world code checks first because it needs no extra import:</p>
+<pre><code><span class="kw">import</span> sys
+<span class="kw">print</span>(sys.platform)   <span class="cm"># confirmed live on this machine: 'linux'</span></code></pre>
+<p><dfn data-en="sys.platform is a short, OS-specific-ish lowercase string identifying the OS Python was built for -- confirmed live as 'linux' on this machine; it is 'darwin' on macOS and 'win32' on Windows (even 64-bit Windows), a historical quirk that makes it easy to get the Windows check wrong by comparing against a string that never actually occurs" data-vn="giữ nguyên &quot;sys.platform&quot; — chuỗi string ngắn, lowercase, nhận diện OS mà Python được build cho; xác nhận trực tiếp ra 'linux' trên máy này; là 'darwin' trên macOS và 'win32' trên Windows (cả Windows 64-bit) — một quirk lịch sử dễ làm sai check Windows nếu so với chuỗi không bao giờ thực sự xảy ra"><code>sys.platform</code></dfn> is useful for quick <code>if sys.platform == "win32":</code>-style branches, but it's terse by design — confirmed live as the single word <code>'linux'</code> here, and notoriously <code>'win32'</code> on Windows even on a 64-bit machine, a naming quirk that trips up a hand-written check expecting something more literal.</p>
+<p>The <code>platform</code> module's own <code>system()</code> answers the same underlying question with a normalized, title-cased name instead:</p>
+<pre><code><span class="kw">import</span> platform
+<span class="kw">print</span>(platform.system())   <span class="cm"># confirmed live: 'Linux'</span></code></pre>
+<p><dfn data-en="platform.system() returns a normalized OS name -- confirmed live as 'Linux' (capitalized) on this machine, vs. sys.platform's lowercase 'linux'; it is 'Darwin' on macOS and 'Windows' on Windows, both readable and consistent, unlike sys.platform's 'win32'/'darwin' mix" data-vn="giữ nguyên &quot;platform.system()&quot; — trả về tên OS đã chuẩn hóa; xác nhận trực tiếp ra 'Linux' (viết hoa) trên máy này, khác 'linux' chữ thường của sys.platform; là 'Darwin' trên macOS và 'Windows' trên Windows, dễ đọc và nhất quán hơn mix 'win32'/'darwin' của sys.platform"><code>platform.system()</code></dfn> is the more readable, more consistent choice when the code is actually branching on OS identity rather than just needing a quick same-process check — <code>'Linux'</code>, <code>'Darwin'</code> (macOS), or <code>'Windows'</code>, confirmed live here as <code>'Linux'</code>.</p>
+
+<h2>2 · Machine and release detail: <code>machine()</code>, <code>release()</code>, <code>uname()</code></h2>
+<p>Beyond the OS name, <code>platform</code> exposes the architecture and kernel/OS version as separate, individually-queryable fields:</p>
+<pre><code><span class="kw">print</span>(platform.machine())   <span class="cm"># confirmed live: 'x86_64'</span>
+<span class="kw">print</span>(platform.release())   <span class="cm"># confirmed live: '7.0.0-1020-azure'</span></code></pre>
+<p><dfn data-en="platform.machine() returns the hardware architecture as a string -- confirmed live as 'x86_64' on this machine; common other values are 'arm64'/'aarch64' on Apple Silicon or ARM servers. platform.release() returns the OS's own release/kernel version string -- confirmed live as this machine's exact kernel build string, the same information uname -r would print in a shell" data-vn="giữ nguyên &quot;platform.machine()&quot; — trả về kiến trúc hardware dạng string; xác nhận trực tiếp ra 'x86_64' trên máy này; giá trị khác thường gặp là 'arm64'/'aarch64' trên Apple Silicon hoặc ARM server. &quot;platform.release()&quot; trả về chuỗi version OS/kernel; xác nhận trực tiếp ra đúng kernel build string của máy này, cùng thông tin lệnh shell uname -r in ra"><code>platform.machine()</code>/<code>platform.release()</code></dfn> matter for exactly the cases where OS identity alone isn't enough — a native extension that only ships an <code>arm64</code> build, or a bug that's known to be specific to one kernel line.</p>
+<p>All of these — plus the hostname and processor string — come packed into one call, the same way Day 124's <code>os.stat()</code> packed a file's whole metadata into a single <code>os.stat_result</code>:</p>
+<pre><code><span class="kw">print</span>(platform.uname())
+<span class="cm"># confirmed live: uname_result(system='Linux', node='runnervm5g69j',</span>
+<span class="cm">#   release='7.0.0-1020-azure', version='#21-Ubuntu SMP PREEMPT ...',</span>
+<span class="cm">#   machine='x86_64')</span>
+<span class="kw">print</span>(platform.uname().system)   <span class="cm"># confirmed live: 'Linux' -- same value as platform.system()</span></code></pre>
+<p><dfn data-en="platform.uname() returns one named-tuple-like uname_result bundling system/node/release/version/machine/processor together in a single call -- confirmed live; its .system field is the exact same value platform.system() returns on its own, so uname() is the one-call bundle when several fields are needed together, and the individual functions (system(), machine(), release()) are the right call when only one is needed" data-vn="giữ nguyên &quot;platform.uname()&quot; — trả về 1 object dạng named-tuple gộp system/node/release/version/machine/processor trong 1 lần gọi; xác nhận trực tiếp field .system của nó giống đúng giá trị platform.system() trả riêng; dùng uname() khi cần nhiều field cùng lúc, dùng các hàm riêng (system(), machine(), release()) khi chỉ cần 1 field"><code>platform.uname()</code></dfn> is the bundle; reach for it when several fields are needed together, and for the single-purpose functions otherwise — confirmed live, <code>platform.uname().system</code> and <code>platform.system()</code> agree exactly.</p>
+
+<h2>3 · The running Python itself: <code>python_version()</code> and <code>python_implementation()</code></h2>
+<p><code>platform</code> also answers questions about the interpreter running the code, not just the OS underneath it — useful for a library that needs to branch on a minimum Python version, or log which build actually ran:</p>
+<pre><code><span class="kw">print</span>(platform.python_version())         <span class="cm"># confirmed live: '3.14.4'</span>
+<span class="kw">print</span>(platform.python_version_tuple())   <span class="cm"># confirmed live: ('3', '14', '4')</span>
+<span class="kw">print</span>(platform.python_implementation())  <span class="cm"># confirmed live: 'CPython'</span></code></pre>
+<p><dfn data-en="platform.python_version() returns the running interpreter's version as a single string ('3.14.4', confirmed live); python_version_tuple() returns the same three numbers already split into a (major, minor, patch) tuple of strings, built specifically for version comparisons without hand-parsing the dotted string; python_implementation() names which Python this is ('CPython', confirmed live) -- distinct from 'PyPy' or 'Jython', which behave differently in edge cases" data-vn="giữ nguyên &quot;platform.python_version()&quot; — trả về version của interpreter đang chạy dạng 1 string ('3.14.4', xác nhận trực tiếp); python_version_tuple() trả đúng 3 số đó nhưng đã tách sẵn thành tuple string (major, minor, patch), dựng riêng để so sánh version mà không cần tự parse chuỗi có dấu chấm; python_implementation() cho biết đây là Python nào ('CPython', xác nhận trực tiếp) -- khác với 'PyPy' hay 'Jython', có hành vi khác ở vài edge case"><code>platform.python_version()</code>/<code>python_version_tuple()</code>/<code>python_implementation()</code></dfn> cover this. The tuple form exists specifically so a version check never needs to hand-parse a dotted string:</p>
+<pre><code>major, minor, _ = platform.python_version_tuple()
+<span class="kw">print</span>((<span class="builtin">int</span>(major), <span class="builtin">int</span>(minor)) &gt;= (<span class="num">3</span>, <span class="num">10</span>))   <span class="cm"># confirmed live: True</span></code></pre>
+<p>Each piece comes back as a <code>str</code>, not an <code>int</code> — confirmed live, <code>platform.python_version_tuple()</code> returned <code>('3', '14', '4')</code>, not <code>(3, 14, 4)</code> — so a numeric comparison needs an explicit <code>int()</code> conversion first, exactly as written above.</p>
+
+<h2>4 · One readable summary: <code>platform.platform()</code></h2>
+<p>For a quick one-line environment fingerprint — the kind that belongs in a bug report or a log line at startup — <code>platform.platform()</code> folds several of the above into a single formatted string:</p>
+<pre><code><span class="kw">print</span>(platform.platform())
+<span class="cm"># confirmed live: 'Linux-7.0.0-1020-azure-x86_64-with-glibc2.43'</span></code></pre>
+<p><dfn data-en="platform.platform() returns one formatted summary string combining system, release, and machine (plus a libc version on Linux) -- confirmed live as 'Linux-7.0.0-1020-azure-x86_64-with-glibc2.43' on this machine; meant for a human to read in a log line or bug report, not for a program to branch on, since its exact format and included fields differ by OS" data-vn="giữ nguyên &quot;platform.platform()&quot; — trả về 1 chuỗi tóm tắt đã format sẵn, gộp system, release, machine (và version libc trên Linux); xác nhận trực tiếp ra 'Linux-7.0.0-1020-azure-x86_64-with-glibc2.43' trên máy này; dành cho người đọc trong log hoặc bug report, không dùng để code rẽ nhánh vì format và field có trong chuỗi khác nhau theo từng OS"><code>platform.platform()</code></dfn> is meant to be read by a human, not branched on by code — its exact shape and which fields appear differs by OS, so an <code>if</code> check belongs on <code>system()</code>, <code>machine()</code>, or the version tuple instead, never on parsing this string.</p>
+
+<div class="callout"><strong>Where pandas/NumPy go from here:</strong> neither library exposes OS or interpreter identity at all — a <code>DataFrame</code> doesn't know or care what machine it's running on. Code that needs to branch on OS (a path separator quirk, a missing native wheel on one architecture) reaches for plain <code>sys</code>/<code>platform</code> underneath pandas, never a pandas API. Not covered further here, per <code>MISSION.md</code>.</div>
+
+<h2>Try it — self-checking practice (~20 min)</h2>
+<p>Open <code>practice/128_platform_module.py</code>, follow the TODOs, and re-run until every check prints ✓:</p>
+<pre><code>cd ~/learning/python &amp;&amp; uv run python3 practice/128_platform_module.py</code></pre>
+<p>Standard library only — no <code>--with</code> flag needed. Exercises: normalizing an OS name with <code>platform.system()</code>, comparing the running Python's version against a minimum using <code>python_version_tuple()</code>, and building a one-line environment fingerprint from <code>system()</code> and <code>machine()</code> without hand-parsing <code>platform.platform()</code>'s own string.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory — no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="sys.platform is lowercase and historically quirky -- confirmed live as 'linux' here, but 'win32' on Windows even on 64-bit machines. platform.system() is the normalized, title-cased equivalent -- confirmed live as 'Linux' here -- and is the more reliable choice for an OS-identity branch.">
+    <p class="stem">Confirmed live, what did <code>platform.system()</code> return on this machine, and how does it differ from <code>sys.platform</code>?</p>
+    <button class="opt" data-ok>'Linux', normalized and title-cased, unlike sys.platform's lowercase form</button>
+    <button class="opt">'linux', identical in case and spelling to sys.platform</button>
+    <button class="opt">'LINUX', fully uppercase, unlike sys.platform's own lowercase case</button>
+  </div>
+  <div class="q" data-why="platform.python_version_tuple() returns each piece as a str, confirmed live as ('3', '14', '4') -- not as int. A numeric version comparison needs an explicit int() conversion first, exactly as the lesson's live example did before comparing against (3, 10).">
+    <p class="stem">Confirmed live, what type are the individual elements of <code>platform.python_version_tuple()</code>?</p>
+    <button class="opt" data-ok>str -- each piece needs int() before any numeric comparison</button>
+    <button class="opt">int -- already ready to compare numerically, needing no conversion</button>
+    <button class="opt">float -- already ready for a direct decimal version check</button>
+  </div>
+  <div class="q" data-why="platform.platform() is documented and confirmed live to format its summary differently across operating systems -- its fields and layout are not guaranteed stable across platforms, so it is meant for a human reading a log line, not for a program parsing it to make a decision.">
+    <p class="stem">Why does the lesson say never to branch code on parsing <code>platform.platform()</code>'s own string?</p>
+    <button class="opt" data-ok>its exact format and included fields differ across operating systems</button>
+    <button class="opt">it is deprecated and removed entirely in current Python versions</button>
+    <button class="opt">it always raises an exception on any non-Linux operating system</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> the standard library's <a href="https://docs.python.org/3/library/platform.html"><code>platform</code></a> docs for the full function list, and <a href="https://docs.python.org/3/library/sys.html#sys.platform"><code>sys.platform</code></a> for the quick-check alternative and its per-OS string values.</p>
+
+<p class="next">New terms today are in the <a href="../reference/glossary.html#day128">glossary</a> under Day 128.<br>
+Cadence note: today is fresh day 1 of a brand-new three-fresh-then-review cycle (Days 128-130) — Day 129 should be fresh day 2, Day 130 fresh day 3, then Day 131 the next review day, spanning Days 128-130. <code>calendar</code> and <code>socket</code> remain the two longest-standing ruled-out candidates (thin content and scope-depth respectively); <code>selectors</code>, <code>sched</code>, and <code>signal</code> stay parked, skewing toward the OS/event-loop depth <code>MISSION.md</code> excludes; <code>textwrap</code> is a fresh standing candidate for a future round (text wrapping/indenting for CLI output, genuinely untaught) if a heavier single-module topic doesn't turn up first.<br><br>
+💬 Anything unclear — when to reach for <code>sys.platform</code>'s quick check vs. <code>platform.system()</code>'s normalized one, or why <code>python_version_tuple()</code> returns strings? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

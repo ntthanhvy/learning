@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 148 · Series.str.isdigit() / isnumeric() / isdecimal(): three different "is this a number?" checks, and the NaN-vs-False dtype trap</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">Data Wrangling · Lesson 148 · ~20 min · 5 Dec 2026</p>
+<h1>Series.str.isdigit() / isnumeric() / isdecimal(): three different "is this a number?" checks, and the NaN-vs-False dtype trap</h1>
+<p class="byline">Lesson 147's own fresh scan named a batch of still-uncovered string-check methods (<code>str.partition()</code>, <code>str.translate()</code>, the <code>str.is*()</code> family, <code>str.capitalize()</code>/<code>str.swapcase()</code>) as the nearest open candidates. Re-grepped all of them fresh today rather than trusting that list blindly: <code>str.capitalize()</code> turned out to already be taught, in Lesson 106 Section 3, as a direct contrast to <code>str.title()</code> — removed from consideration. The <code>str.is*()</code> character-class family (<code>isdigit()</code>/<code>isnumeric()</code>/<code>isdecimal()</code>/<code>isalpha()</code>/<code>isalnum()</code>/<code>isspace()</code>) had zero real hits anywhere, confirmed a genuinely sharp three-way split on Unicode "number-like" characters, and a dtype-dependent missing-value trap that neither <code>str.partition()</code> nor <code>str.translate()</code> offered — picked it for today.</p>
+
+<h2>1 · Six character-class checks, one per row — a vectorized validation pass</h2>
+<p>A column pulled from a messy source often needs a quick "does every cell actually look like a number / like letters / like whitespace?" check before trusting it downstream — the pandas-native way to do that without a Python loop is <dfn data-en="a family of Series.str boolean-check methods (isalpha, isdigit, isnumeric, isdecimal, isalnum, isspace) that test whether EVERY character in each string belongs to a given character class, returning one True/False per row -- a vectorized wrapper around the identical built-in Python str methods of the same names" data-vn="một nhóm method Series.str kiểm tra true/false (isalpha, isdigit, isnumeric, isdecimal, isalnum, isspace) -- kiểm tra MỌI ký tự trong từng chuỗi có thuộc 1 loại ký tự nhất định không, trả về 1 True/False cho mỗi hàng -- bản vectorized của đúng các method str có sẵn trong Python cùng tên">Series.str.is*()</dfn> family:</p>
+<pre><code><span class="kw">import</span> pandas <span class="kw">as</span> pd
+
+s = pd.Series([<span class="str">"123"</span>, <span class="str">"abc"</span>, <span class="str">"abc123"</span>, <span class="str">"  "</span>, <span class="str">""</span>])
+
+s.str.isdigit()
+<span class="cm"># 0     True
+# 1    False
+# 2    False    &lt;- confirmed: ANY non-matching character fails the whole string, not just a majority check
+# 3    False
+# 4    False    &lt;- confirmed: empty string is always False, same as plain Python's "".isdigit()
+# dtype: bool</span>
+
+s.str.isalpha()
+<span class="cm"># 0    False
+# 1     True
+# 2    False    &lt;- confirmed: letters AND digits mixed together fails isalpha() too
+# 3    False
+# 4    False
+# dtype: bool</span></code></pre>
+<p>Confirmed directly (pandas 3.1.2), each method checks that <em>every</em> character in the string belongs to its class — one stray character of the wrong kind fails the whole row, and an empty string is always <code>False</code> across the entire family, matching plain Python's own <code>"".isdigit()</code>/<code>"".isalpha()</code> exactly.</p>
+
+<h2>2 · The real trap: isdigit(), isnumeric(), and isdecimal() disagree on Unicode "number-like" characters</h2>
+<p>Confirmed directly, this is the sharp part most people miss — these three sound interchangeable but are not. Testing three genuinely different Unicode characters that all "look like numbers" to a human:</p>
+<pre><code>unicode_s = pd.Series([<span class="str">"½"</span>, <span class="str">"⅕"</span>, <span class="str">"²"</span>, <span class="str">"123"</span>])
+<span class="cm"># ½ = vulgar fraction one half, ⅕ = vulgar fraction one fifth, ² = superscript two</span>
+
+unicode_s.str.isdigit()
+<span class="cm"># 0    False   &lt;- confirmed: fraction fails isdigit()
+# 1    False   &lt;- confirmed: fraction fails isdigit()
+# 2     True   &lt;- confirmed: superscript PASSES isdigit() -- it is a digit character
+# 3     True
+# dtype: bool</span>
+
+unicode_s.str.isnumeric()
+<span class="cm"># 0     True   &lt;- confirmed: fraction PASSES isnumeric()
+# 1     True   &lt;- confirmed: fraction PASSES isnumeric()
+# 2     True
+# 3     True
+# dtype: bool</span>
+
+unicode_s.str.isdecimal()
+<span class="cm"># 0    False   &lt;- confirmed: fraction fails isdecimal()
+# 1    False   &lt;- confirmed: fraction fails isdecimal()
+# 2    False   &lt;- confirmed: superscript ALSO fails isdecimal(), unlike isdigit() above
+# 3     True   &lt;- only plain ASCII-style decimal digits pass
+# dtype: bool</span></code></pre>
+<div class="callout">
+<p><strong>Confirmed directly, the ranking to remember:</strong> <code>isdecimal()</code> is the strictest (only characters usable to build a base-10 number literal, like plain digits <code>"0"</code>-<code>"9"</code>); <code>isdigit()</code> is one step broader (adds digit-like characters such as superscripts that have a numeric value but can't form a literal); <code>isnumeric()</code> is the broadest (adds anything Unicode classifies as numeric at all, including vulgar fractions like <code>"½"</code> that are not even whole numbers). Every <code>isdecimal()</code>-True string is also <code>isdigit()</code>-True and <code>isnumeric()</code>-True, but the reverse does not hold — confirmed directly across all three checks above. Picking the wrong one on a "validate this looks like an integer" task silently accepts input a stricter check would have correctly rejected.</p>
+</div>
+
+<h2>3 · The missing-value trap: NaN becomes False on object dtype, but pd.NA on nullable "string" dtype</h2>
+<p>Confirmed directly, this is the second sharp trap and it is dtype-dependent — unlike most <code>.str</code> methods seen so far (<code>.str.title()</code> in Lesson 106, <code>.str.strip()</code> in Lesson 104), which pass a missing value straight through as <code>NaN</code>, the <code>is*()</code> family does <strong>not</strong> do that on the default object dtype:</p>
+<pre><code>s_obj = pd.Series([<span class="str">"123"</span>, <span class="kw">None</span>, <span class="str">"abc"</span>])
+s_obj.str.isdigit()
+<span class="cm"># 0     True
+# 1    False    &lt;- confirmed: the missing value becomes plain False, NOT NaN
+# 2    False
+# dtype: bool    &lt;- confirmed: a genuine bool dtype, not object/float -- no NaN slot exists to hold it</span>
+
+s_nullable = pd.Series([<span class="str">"123"</span>, <span class="kw">None</span>, <span class="str">"abc"</span>], dtype=<span class="str">"string"</span>)
+s_nullable.str.isdigit()
+<span class="cm"># 0     True
+# 1     &lt;NA&gt;    &lt;- confirmed: SAME missing value, pandas nullable "string" dtype, now propagates as pd.NA
+# 2    False
+# dtype: boolean</span></code></pre>
+<p>Confirmed directly, why this happens: the result dtype itself is different. The object-dtype input produces a plain NumPy <code>bool</code> result (<code>dtype: bool</code>) — there is no NaN slot in a real bool array, so pandas must resolve a missing input to a concrete <code>True</code>/<code>False</code>, and it resolves to <code>False</code>. The nullable-<code>"string"</code>-dtype input produces pandas' own nullable <code>boolean</code> result (<code>dtype: boolean</code>, capital-B, from Lesson 84), which genuinely has an <code>&lt;NA&gt;</code> slot available — so the missing value propagates instead of collapsing. Confirmed directly, calling <code>.str.isdigit()</code> on a plain integer column still raises <code>AttributeError: Can only use .str accessor with string values</code> outright, same as every other <code>.str</code> method in this course.</p>
+
+<div class="interview">
+<p><strong>Q: "You need to filter a raw text column down to rows that look like plain integers before converting them. How would you do it, and what would you watch for?"</strong> A strong answer, out loud: <em>"I'd use df[col].str.isdigit() as a boolean mask rather than a Python loop — but I'd reach for isdecimal() instead if I actually need something safe to pass to int(), since isdigit() still lets superscript-style digit characters through that int() can't parse, and isnumeric() is even looser, letting fractions through too. I'd also check the column's dtype first: on a plain object column a missing value silently becomes False in the mask, which is what I want for filtering, but on pandas' nullable string dtype the same missing value comes back as NA instead, which breaks a direct boolean mask unless I fillna(False) it first."</em> The signal: naming all three checks aren't interchangeable, and that the missing-value behavior isn't fixed — it depends on which string dtype is in play.</p>
+</div>
+
+<h2>Scope line</h2>
+<p>This lesson covers the confirmed every-character-must-match rule shared by the whole <code>str.is*()</code> family, the confirmed empty-string-always-False rule, the confirmed three-way strictness split between <code>isdecimal()</code>/<code>isdigit()</code>/<code>isnumeric()</code> on Unicode digit-like characters, and the confirmed dtype-dependent missing-value behavior (plain <code>False</code> on object dtype vs. <code>pd.NA</code> on nullable <code>"string"</code> dtype). It does not cover <code>isalpha()</code>/<code>isalnum()</code>/<code>isspace()</code>'s own Unicode edge cases beyond the one mixed-character example in Section 1, out of scope per this lesson's focus on the numeric-check trio.</p>
+
+<h2>Try it — self-checking practice (~20 min)</h2>
+<p>Open <code>practice/148_str_isdigit_isnumeric_isdecimal.py</code>, replace each <code>...</code>, and re-run until every check prints ✓:</p>
+<pre><code>cd ~/learning/data && uv run --with pandas python3 practice/148_str_isdigit_isnumeric_isdecimal.py</code></pre>
+<p>Exercise 1 confirms the Section 2 three-way split on the vulgar-fraction and superscript characters: <code>isnumeric()</code> accepts all of them, <code>isdigit()</code> accepts only the superscript, and <code>isdecimal()</code> accepts neither. Exercise 2 confirms the Section 3 dtype-dependent missing-value trap: the identical missing value becomes plain <code>False</code> on object dtype but <code>pd.NA</code> on nullable <code>"string"</code> dtype.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory — no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="Confirmed directly: isdecimal() is the strictest of the three, accepting only plain base-10 digit characters usable in a number literal. The vulgar fraction and superscript characters both fail it -- only isnumeric() accepts both, and isdigit() accepts the superscript but not the fraction.">
+    <p class="stem">Confirmed directly, calling <code>.str.isdecimal()</code> on the single-character strings <code>"½"</code> and <code>"²"</code> (superscript two) gives which result?</p>
+    <button class="opt" data-ok>False for both -- isdecimal() only accepts plain base-10 digit characters</button>
+    <button class="opt">True for both -- isdecimal() treats any numeric-looking character as a pass</button>
+    <button class="opt">True for the superscript only, False for the fraction</button>
+  </div>
+  <div class="q" data-why="Confirmed directly: isdigit() accepts the superscript character (it IS a digit character, even though it cannot build a number literal) but rejects the vulgar fraction (not a digit character at all, just numeric in a broader Unicode sense). isnumeric() is the broadest and accepts both.">
+    <p class="stem">Confirmed directly, calling <code>.str.isdigit()</code> on <code>"²"</code> (superscript two) and <code>"½"</code> (vulgar fraction one half) gives which result?</p>
+    <button class="opt" data-ok>True for the superscript, False for the fraction</button>
+    <button class="opt">False for the superscript, True for the fraction</button>
+    <button class="opt">True for both -- isdigit() treats both as ordinary digit characters</button>
+  </div>
+  <div class="q" data-why="Confirmed directly: on the default object dtype, .str.isdigit() returns a genuine NumPy bool dtype with no NaN slot available, so a missing input resolves to plain False. On pandas' own nullable 'string' dtype, the same missing input produces the nullable boolean dtype instead, which genuinely has an NA slot, so it propagates as pd.NA rather than collapsing to False.">
+    <p class="stem">Confirmed directly, calling <code>.str.isdigit()</code> on a Series holding one missing value gives which different result depending on dtype?</p>
+    <button class="opt" data-ok>plain False on object dtype, but pd.NA on nullable "string" dtype</button>
+    <button class="opt">NaN on both dtypes -- missing values always pass through every .str method unchanged</button>
+    <button class="opt">a raised TypeError on both dtypes -- missing values are never allowed in an is*() call</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> the pandas API reference's <a href="https://pandas.pydata.org/docs/reference/api/pandas.Series.str.isdigit.html">"pandas.Series.str.isdigit"</a> page and its sibling <code>isnumeric</code>/<code>isdecimal</code> pages (per <code>RESOURCES.md</code>'s pandas User Guide / official docs grouping, ~5 min) — each links back to the identical underlying <a href="https://docs.python.org/3/library/stdtypes.html#str.isnumeric">Python built-in <code>str</code> methods</a>, whose docs spell out the exact three-way Unicode distinction confirmed directly in this lesson's own scratch sandbox (pandas 3.1.2, numpy 2.5.5).</p>
+
+<p class="next">All glossed terms are collected in the <a href="../reference/glossary.html">glossary</a> — <code>str.isdigit()</code>/<code>isnumeric()</code>/<code>isdecimal()</code> is new today, added right after Lesson 147's <code>.truncate()</code> entry.<br>
+<strong>Next lesson:</strong> <code>str.partition()</code> and <code>str.translate()</code> remain standing named candidates from Lesson 147's own fresh scan, not promoted yet — left for tomorrow's own fresh scan to confirm or replace rather than being pre-committed.<br><br>
+💬 Anything unclear — the three-way Unicode split, the dtype-dependent missing-value behavior, or the practice file? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

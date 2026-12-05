@@ -262,6 +262,8 @@
       file: "lessons/0126-gzip-compressing-files.html" },
     { n: 127, date: "2026-12-04", title: "Review day 25: retrieval across Days 124-126",
       file: "lessons/0127-review-retrieval-day-25.html" },
+    { n: 128, date: "2026-12-05", title: "platform: what OS and Python are actually running",
+      file: "lessons/0128-platform-module.html" },
   ];
 
   const REFS = [

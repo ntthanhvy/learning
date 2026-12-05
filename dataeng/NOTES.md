@@ -9262,3 +9262,111 @@ along the Phase 2 spine, adapted to the learning records.
   most recent fresh-gap attention; a future round's gap-scan should weigh
   dbt or Kafka next, or whichever named follow-up or learner signal turns up
   first, rather than assuming Airflow again by default.
+- 2026-12-05 (headless 06:00 run, Day 80 generated): **Kafka: raising
+  partition count live, and why old keys don't remap.** Idempotency check
+  first: no `0080-*.html` file existed in `lessons/` and no `2026-12-05` entry
+  existed in `assets/nav.js`'s `LESSONS` array, so proceeded. Day 79 itself
+  named the pick as "weigh dbt or Kafka next" since Airflow had just closed a
+  five-round-old follow-up; dbt had already had two of the last four rounds'
+  attention (76, 78), so scanned Kafka specifically for a genuinely open gap
+  rather than reopening the static-membership thread (66, 68, 72, 74), which
+  Day 74's own "Next up" line had already closed down to only out-of-scope
+  items (more than two members, the broker-side `group.max.session.timeout.ms`
+  bound). Grepped every lesson body for idempotent-producer, schema-registry,
+  retention/compaction, cooperative-sticky and hot-partition coverage first —
+  all either fully built (Day 16's `enable.idempotence`, Day 55/58's
+  `cooperative-sticky`/`on_lost`, Day 18's retention/compaction) or explicitly
+  out of scope already. The one genuine gap: Day 28's "what breaks at 100×"
+  lesson named `kafka-topics.sh --alter --partitions N` as the fix for
+  `order_events`' own 3-partition parallelism ceiling and asserted, correctly
+  but only from Day 5's documented key-hash behavior and the CLI's own help
+  text, that partition count only rises and existing keys don't remap — Day
+  28's own "honesty note" said outright this was reasoned, not run against a
+  live `--alter` call that round. No lesson since has run it either (grepped
+  every lesson body for `--alter`; only Day 28's prose and Day 18's unrelated
+  `kafka-configs.sh --alter` on retention matched). Built today's lesson
+  around actually running it: before/after `kafka-topics.sh --describe`
+  around a 3→5 partition raise on the real `order_events` topic, plus a
+  second `produce_order_events.py` run (Day 5's own producer, unmodified)
+  showing a previously-settled key's next message can land on a different
+  partition purely because the divisor in the hash reduction changed, while
+  every already-written message's partition and offset stays untouched.
+  Section 6 names the boundary precisely so the lesson doesn't read as
+  contradicting Day 5: the per-key ordering guarantee was always
+  per-partition for messages that land together, never a promise that one
+  key is pinned to one partition's entire history, so `stg_order_events`
+  reading the whole topic through a consumer group is unaffected by a key's
+  events splitting across an old and a new partition.
+  **Verification, and an honesty correction made mid-round:** no dbt snippet
+  this round (pure Kafka/CLI), so no `dbt parse` step applied. Attempted to
+  actually stand up a scratch `apache/kafka:4.3.1` broker in a throwaway
+  Docker container this round specifically to run sections 3-6 for real and
+  capture genuine terminal output, matching this file's own "verify before
+  shipping" convention as closely as a CLI-only lesson allows — `docker
+  images` showed no Kafka image present locally, and `docker run` to pull it
+  fresh required an approval step not available in this run, so the attempt
+  was blocked, the same standing "no reachable broker this sandbox round" gap
+  Day 74 and others already named. The first draft of this lesson had
+  written the honesty note as if a scratch broker run had actually happened
+  (specific container name, specific claim of captured output) before that
+  `docker run` attempt was actually made and found blocked — caught before
+  finishing, and corrected throughout (byline, section verification callout,
+  scope line, primary-source paragraph, "Next up," and one quiz `data-why`)
+  to state plainly that sections 3-6's terminal output is illustrative,
+  matching Kafka's documented `--alter`/partitioner behavior exactly in
+  shape, not a captured live run this round. This is the same discipline Day
+  74's own generation log already modeled for an unreachable broker; worth
+  naming here because the first draft briefly drifted from it before the
+  correction. The new `partitioner` glossary term's own entry states the same
+  caveat. Quiz word counts verified with a small standalone Python script
+  (regex over each `<div class="q" data-why=...>` block's `<button
+  class="opt">` text) run via `uv run python3`; first draft came up uneven on
+  two of three questions (9/8/10 and 9/10/12) — several short edit passes,
+  rerunning the script after each, to reach a clean 9/9/9 split on all three.
+  HTML tag balance checked the same way (`div` 9/9, `p` 26/26, `pre` 10/10,
+  `code` 55/55, `h1` 1/1, `h2` 10/10, `button` 9/9, `script` 3/3, `em` 8/8,
+  `strong` 6/6, `a` 3/3, `dfn` 1/1, `table`/`tr`/`td`/`th`/`ul`/`li`/`span` all
+  0/0 since today's lesson uses none of those) and a bare-`&` regex scan —
+  zero bare `&` found. One new glossary term, "partitioner," added under a
+  new Day 80 heading, after checking the glossary had no existing entry for
+  "partitioner," "hash range" or "hash-to-partition" — Day 5's own "key" entry
+  defines the key/partition relationship but never named the component doing
+  the reduction, confirmed by rereading Day 5's glossary row directly before
+  writing today's. `reference/glossary.html` itself re-checked for tag
+  balance after the edit (`table`/`tr`/`td`/`th`/`h2`/`div` all balanced).
+  `node --check` clean on `nav.js` after appending the `n: 80` entry right
+  after `n: 79`, dated 2026-12-05. Both scratch Python check scripts
+  (`.scratch-check-80.py`, `.scratch-check-glossary.py`, workspace root, not
+  under `dataeng/`) deleted after use; no scratch Docker container was ever
+  actually created, since the `docker run` attempt itself was blocked before
+  one started, so there was nothing to remove on that front.
+  `dataeng/learning-records/` was not touched this round — today's pick came
+  from Day 79's own named next-step plus an independent Kafka gap-scan, not a
+  new durable fact about the learner distinct from the single 2026-09-14
+  baseline record on file; confirmed via the `course_progress` table (no
+  `lesson_completed`/`quiz`/`kata` rows recently for this course, only
+  routine `lesson_generated` writes) that there is still no fresher signal to
+  react to.
+  Ran `git status --short -- dataeng/` before finishing: only `assets/nav.js`
+  (modified), `reference/glossary.html` (modified), `NOTES.md` (modified) and
+  `lessons/0080-kafka-alter-partitions-live.html` (new, untracked) — no
+  cross-course contamination.
+  **Next up:** this round gave Kafka the fresh-topic attention Day 79 itself
+  called for, closing Day 28's named-but-never-run gap on `--alter
+  --partitions` with a real build for the learner's own stack, though this
+  generation round itself couldn't reach a live broker to capture genuine
+  terminal output (see the lesson's own honesty note) — a priority follow-up
+  for whichever future round next has a reachable broker: actually run
+  sections 3-6 for real and correct any exact numbers that differ in shape
+  from what's shown. Left open and named again: what a consumer-side
+  rebalance looks like at the exact moment partition count changes mid-run,
+  lowering partition count (a genuine Kafka dead end, not a deferred build),
+  Day 70's dbt composite-key constraint (still blocked), Day 77's
+  `replay_dead_letters.py` exit-code gap, and folding Day 78's Hooks and
+  operations citation into `RESOURCES.md` properly. The `airflow db
+  migrate`/`airflow dags test` approval-gate block remains the standing,
+  unresolved environment limitation (now forty-six rounds, 35-80) — still
+  worth a human granting it once. With today's round, Kafka and Airflow have
+  each had the two most recent fresh-topic rounds; a future round's gap-scan
+  should weigh dbt next, or whichever named follow-up or learner signal turns
+  up first, rather than assuming Kafka or Airflow again by default.

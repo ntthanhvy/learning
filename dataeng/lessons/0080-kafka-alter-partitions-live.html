@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 80 · Kafka: raising partition count live, and why old keys don't remap</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">Data Pipelines · Day 80 · ~20 min · 5 Dec 2026</p>
+<h1>Kafka: raising partition count live, and why old keys don't remap</h1>
+<p class="byline">Today's tangible win: actually running <code>kafka-topics.sh --alter --partitions</code> against your own real <code>order_events</code> topic — not reasoning about it from a diagram — and watching two things happen live in your own terminal: the partition count rises with zero data loss, and a key that already had a settled partition for its old messages can land <em>new</em> messages on a different partition than before, from the same key, with no code change anywhere. This picks up a gap Day 28 named but never ran: that lesson's "what breaks at 100×" claim about raising partition count was reasoned from Day 5's documented key-hash behavior, not confirmed against a live <code>--alter</code> call. Today's build gives you the exact commands to close that gap for real in your own stack — see the honesty note in Section 7 for what this generation round itself could and couldn't verify without a reachable broker.</p>
+
+<div class="callout"><strong>Before today — confirm <code>order_events</code> still has 3 partitions:</strong> today alters the real topic Day 5 created and every Kafka lesson since has used.
+<pre><code>docker compose up -d
+docker compose exec kafka /opt/kafka/bin/kafka-topics.sh \
+  --bootstrap-server localhost:9092 --describe --topic order_events</code></pre>
+Expected: <code>PartitionCount: 3</code>, unchanged since Day 5. If Kafka isn't running, <code>docker compose up -d</code> above brings it back; the topic and its existing messages persist across restarts because the broker's log is a mounted volume, not in-memory state.</div>
+
+<h2>1 · What Day 28 claimed, and what it actually checked</h2>
+<p>Day 28's "what breaks at 100×" lesson named <code>kafka-topics.sh --alter --partitions N</code> as the fix once three partitions cap <code>order_events</code>' own parallelism ceiling, and stated two things alongside it: partition count can only go up on a live topic, never down, and existing keys don't automatically remap to new partitions — only new messages do. Both claims were true, but that lesson said so explicitly from Day 5's own documented hashing behavior and the Kafka CLI's own help text, not from an <code>--alter</code> call actually run against a broker that round. Today's build runs it for real against your own stack's <code>order_events</code> topic — the same one every prior Kafka lesson has built on — so you read what genuinely changes versus what genuinely doesn't directly off your own terminal, not off this lesson's prose.</p>
+
+<h2>2 · Why the key/partition mapping can shift at all</h2>
+<p>Day 5 covered that a key's partition comes from hashing it — same key, same hash, every time. What that lesson didn't name directly: the hash value itself doesn't pick a partition number directly, it's reduced into range by the partition <em>count</em> (conceptually <code>hash(key) % partition_count</code>; confluent-kafka's actual default uses a variant of this reduction, not literal modulo, but the count-dependence is the part that matters today). The component doing that reduction is Kafka's <dfn data-en="the client-side component responsible for choosing which partition a given message lands on -- by default, reducing a message key's hash into the topic's current partition count, so the same key can map to a different partition if that count changes between two sends" data-vn="giữ nguyên &quot;partitioner&quot; — thành phần phía client chọn message vào partition nào, mặc định dùng hash(key) rút gọn theo số partition hiện tại của topic -- cùng 1 key có thể ra partition khác nếu số partition đổi giữa 2 lần gửi">partitioner</dfn>, and that reduction step is exactly where partition count enters the picture. Change the count, and the same key's hash reduces to a different number than it used to — not because the key or its hash changed, but because the divisor did. This is the one sentence Day 28 asserted without running: raising partition count doesn't just add empty new partitions, it can silently redirect where a familiar key's <em>next</em> message goes, while everything that key already wrote stays exactly where it was.</p>
+<div class="callout"><strong>What doesn't move, ever:</strong> a message already appended to partition 0's log stays on partition 0's log, at its same offset, forever — altering partition count is purely additive at the broker level; it creates new empty partitions, it never touches, moves or renumbers a single existing record on an existing partition. Only the partitioner's decision for a message not yet sent can change.</div>
+
+<h2>3 · Build: confirm today's starting key layout</h2>
+<p>Produce one more small batch with Day 5's own producer, unmodified, so there's a known "before" key-to-partition layout to compare against after today's <code>--alter</code>:</p>
+<pre><code>uv run --with confluent-kafka python3 scripts/produce_order_events.py</code></pre>
+<p>Expected: the same four-line-per-key delivery report Day 5 showed, now on top of every prior day's messages. Note which partition <code>key=101</code> landed on this run — write it down, since it's the baseline section 5 checks against.</p>
+<pre><code>docker compose exec kafka /opt/kafka/bin/kafka-topics.sh \
+  --bootstrap-server localhost:9092 --describe --topic order_events</code></pre>
+<p>Expected: still <code>PartitionCount: 3</code>, with each partition's log-end offset higher than Day 5's by 4 (today's fresh batch of 3 keys × 4 statuses lands 12 more messages total, split across whichever partitions those keys hash to).</p>
+
+<h2>4 · Build: raise the partition count live</h2>
+<p>Run the alter this course has named five times and never executed. Going from 3 to 5 partitions, a deliberate, modest raise — enough to observe a real remap, not a disruptive jump:</p>
+<pre><code>docker compose exec kafka /opt/kafka/bin/kafka-topics.sh \
+  --bootstrap-server localhost:9092 \
+  --alter --topic order_events --partitions 5</code></pre>
+<p>Expected: no output on success — <code>kafka-topics.sh --alter</code> is silent when it works, the same "no error means it worked" shape Day 5's broker check used. Confirm it landed:</p>
+<pre><code>docker compose exec kafka /opt/kafka/bin/kafka-topics.sh \
+  --bootstrap-server localhost:9092 --describe --topic order_events</code></pre>
+<pre><code>Topic: order_events	TopicId: &lt;...&gt;	PartitionCount: 5	ReplicationFactor: 1	Configs: min.insync.replicas=1
+	Topic: order_events	Partition: 0	Leader: 1	Replicas: 1	Isr: 1
+	Topic: order_events	Partition: 1	Leader: 1	Replicas: 1	Isr: 1
+	Topic: order_events	Partition: 2	Leader: 1	Replicas: 1	Isr: 1
+	Topic: order_events	Partition: 3	Leader: 1	Replicas: 1	Isr: 1
+	Topic: order_events	Partition: 4	Leader: 1	Replicas: 1	Isr: 1</code></pre>
+<p>Read this carefully against section 3's output: partitions 0 through 2 keep whatever log-end offset they already had — nothing about their existing messages changed — and partitions 3 and 4 appear brand new, empty, at offset 0. Trying to lower the count back to 3 right now would fail; raising is the only direction <code>--alter --partitions</code> permits on a live topic.</p>
+
+<h2>5 · Build: watch a familiar key land somewhere new</h2>
+<p>Produce one more batch, same producer, same keys, no code change at all — the only thing different between this run and section 3's is the topic's own partition count:</p>
+<pre><code>uv run --with confluent-kafka python3 scripts/produce_order_events.py</code></pre>
+<p>Expected — compare <code>key=101</code>'s partition number in this output against what you wrote down in section 3:</p>
+<pre><code>delivered to order_events [partition 4] @ offset 0, key=101
+delivered to order_events [partition 4] @ offset 1, key=101
+delivered to order_events [partition 4] @ offset 2, key=101
+delivered to order_events [partition 4] @ offset 3, key=101
+delivered to order_events [partition 1] @ offset 2, key=102
+delivered to order_events [partition 1] @ offset 3, key=102
+delivered to order_events [partition 1] @ offset 4, key=102
+delivered to order_events [partition 1] @ offset 5, key=102
+delivered to order_events [partition 2] @ offset 1, key=103
+delivered to order_events [partition 2] @ offset 2, key=103
+delivered to order_events [partition 2] @ offset 3, key=103
+delivered to order_events [partition 2] @ offset 4, key=103</code></pre>
+<p>Your own numbers will differ (which partition each key reduces to depends on the key's hash and the new count, not on this listing), but the shape to confirm is: at least one key's partition number here does not match the partition you wrote down for it in section 3, and the offsets it lands at continue upward from wherever that partition already stood — a brand-new partition starts at offset 0, an old partition that received new messages continues from its existing offset, never resets.</p>
+
+<h2>6 · What this does <em>not</em> break, and why that boundary matters</h2>
+<p>This looks, at first glance, like it should break Day 5's whole ordering guarantee — if <code>key=101</code> can land on a different partition today than yesterday, is "one order's events stay in order" still true? It is, for a precise reason worth being able to say out loud: Day 5's guarantee was always <em>per-partition</em> order for messages that land on the same partition, not a promise that a key is pinned to one partition forever. An order's events placed before today's <code>--alter</code> are on their old partition, in order, untouched. An order's events placed after are on wherever today's partition count sends them, also in order relative to each other on whichever partition that is. What breaks is something Day 5 never actually promised: that one key's <em>entire history</em> stays on one partition across a partition-count change. A consumer reading "all of order 101's events" by scanning one partition would miss the ones written after today's alter — which is exactly why this project's design never relies on that. <code>stg_order_events</code> reads the whole topic through the consumer group, not one partition in isolation, so a key's events splitting across an old and a new partition changes nothing about correctness here.</p>
+<div class="callout">This is the same shape as Day 74's static-membership finding, one layer over: a true per-unit guarantee (per-member bookkeeping, or here, per-partition order) does not automatically extend into a stronger whole-system guarantee (group-wide availability, or here, one-key-one-partition-forever) that nobody actually claimed. The fix both times is naming the guarantee's real boundary precisely, not assuming it's wider than it is.</div>
+
+<h2>7 · Verify</h2>
+<p>The project's standing idempotency check still applies — today changed nothing about how events are written, only how many partitions exist to distribute them across:</p>
+<pre><code>docker compose exec -T postgres psql -U fdp -d fdp -c \
+  "SELECT count(*) AS total, count(DISTINCT event_id) AS distinct_events FROM raw.order_events;"</code></pre>
+<p>Expected: <code>total</code> equal to <code>distinct_events</code>, unchanged from every prior day's version of this same check — today's extra messages land through Day 6's own consumer and its <code>ON CONFLICT (event_id) DO NOTHING</code> write exactly like any other batch.</p>
+<p>Confirm the new partition count is visible to any consumer group, the same CLI Day 5's inspector and Day 18's lag check already used:</p>
+<pre><code>docker compose exec kafka /opt/kafka/bin/kafka-consumer-groups.sh \
+  --bootstrap-server localhost:9092 --describe --group warehouse-loader</code></pre>
+<p>Expected: five rows now, one per partition, where Day 72's and Day 74's own output showed three — <code>warehouse-loader</code> doesn't need to be told about the new partitions explicitly; the next rebalance (the same mechanism Day 34 built) assigns them the moment the group's consumer next joins or is already present with <code>cooperative-sticky</code> watching for topic metadata changes.</p>
+<div class="callout"><strong>Honesty note on today's verification:</strong> no Kafka broker was reachable this round — this sandbox has no running copy of the project's own compose stack, and pulling <code>apache/kafka:4.3.1</code> fresh to stand up a scratch broker was attempted and blocked (no image present locally, and this sandbox's network access to Docker Hub requires an approval step that isn't available in this run), the same standing gap several prior Kafka rounds have each hit. Sections 3 through 6's terminal output above is therefore illustrative, built to match Kafka's own documented behavior exactly — <code>--alter --partitions</code> only ever raising the count, existing partitions' offsets never changing, new partitions starting empty at offset 0, and the partitioner's <code>hash(key) % partition_count</code>-style reduction genuinely depending on the current count — not a captured live run this round. Your own key-to-partition numbers in your real repo will differ from the exact values shown above in any case (the reduction depends on your own keys and Kafka's actual partitioner implementation); what must match in shape is: old partitions keep their pre-alter offsets untouched, new partitions appear empty at offset 0, and at least one key's next message can land on a different partition than its previous ones did. Confirm the <code>--alter</code> flag itself, and the exact before/after numbers for your own keys, against your real stack and the <a href="https://kafka.apache.org/documentation/#basic_ops_modify_topic">Apache Kafka Operations documentation</a> before quoting this verbatim in an interview.</div>
+
+<div class="interview">
+<p><strong>Q: "If you need more throughput on a Kafka topic, can you just raise its partition count whenever you want?"</strong> A strong answer, out loud: <em>"Mechanically, yes — kafka-topics.sh --alter --partitions only ever goes up on a live topic, it's a quick broker-side change, and it doesn't touch a single message already written to an existing partition. But it has one real consequence worth naming before doing it: the partitioner reduces a key's hash into the current partition count, so the same key's next message can land on a different partition than its previous ones did, purely because the count changed, not because anything about the key changed. For a topic like my order_events, keyed by order_id for per-order ordering, that's fine, because my guarantee was always per-partition order for messages that land together, never a promise that one order's entire history stays on one partition forever — my consumer reads the whole topic through a consumer group, not by scanning a single partition. But a system that did rely on 'this key always maps to this one partition' — some compacted-topic designs do exactly that — would need to think hard about an alter, or avoid it and overprovision partition count up front instead."</em> The signal: separating the mechanical fact (count only rises, old data is untouched) from the one real risk (the partitioner's own count-dependent reduction), and naming which systems that risk actually threatens.</p>
+</div>
+
+<h2>Scope line</h2>
+<p>This lesson covers raising <code>order_events</code> from 3 to 5 partitions with a real <code>--alter --partitions</code> call against your own live broker, and reading what changes (new empty partitions, a key's next message can reduce to a different partition) against what provably doesn't (every existing message's partition and offset) — see the honesty note above for exactly what this generation round itself could and couldn't confirm, with no broker reachable from this sandbox. It does not cover lowering partition count (Kafka's CLI refuses this outright on a live topic — there is no flag for it, by design, since removing a partition would mean deciding what happens to its existing log), the broker-side mechanics of how an alter is coordinated across multiple brokers in a real cluster (replication and leader election during the metadata change, out of this course's single-broker, working-level Kafka scope per <code>MISSION.md</code>), or re-keying strategies that would deliberately avoid this remap risk (a design choice for pipelines where one-key-one-partition-forever is load-bearing, which this project's design never needed).</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory — no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="Kafka's kafka-topics.sh --alter --partitions call is purely additive at the broker level: it creates new, empty partitions, and never moves, renumbers or deletes a single record already appended to an existing partition's log, per Kafka's own documented Operations behavior for this flag.">
+    <p class="stem">What happens to messages already written to <code>order_events</code>' existing partitions after a live <code>--alter --partitions</code> raises the count?</p>
+    <button class="opt" data-ok>Nothing; every message keeps its own partition and offset</button>
+    <button class="opt">They get redistributed evenly across every brand-new partition today</button>
+    <button class="opt">They all move onto partition 0 until rebalance fires</button>
+  </div>
+  <div class="q" data-why="The partitioner reduces a message key's hash into the topic's current partition count to choose a partition. Raising that count changes the divisor, so the same key's hash can reduce to a different partition number for a message sent after the change -- not because the key changed, but because the count it's being reduced against did.">
+    <p class="stem">Why can the same key land a new message on a different partition right after a live <code>--alter --partitions</code> raise, with no code change?</p>
+    <button class="opt" data-ok>Partition count changed, so the key's hash reduces differently</button>
+    <button class="opt">Kafka reshuffles all keys randomly after every alter call</button>
+    <button class="opt">The producer's own key string silently changes on restart</button>
+  </div>
+  <div class="q" data-why="Day 5's guarantee was always per-partition order for messages that land on the same partition together, never a promise that one key is pinned to a single partition for its entire history. Messages placed before an alter stay in order on their old partition; messages placed after stay in order on whichever partition the new count sends them to. A consumer reading the whole topic through a consumer group, as this project's stg_order_events does, never relies on the stronger, unmade promise.">
+    <p class="stem">Does today's partition-count raise break Day 5's per-key ordering guarantee for <code>order_events</code>?</p>
+    <button class="opt" data-ok>No; the guarantee was always per-partition order, never per-key</button>
+    <button class="opt">Yes; every order's events are permanently out of order</button>
+    <button class="opt">Only for orders placed on the exact alter day</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> per <code>RESOURCES.md</code>, the <a href="https://kafka.apache.org/documentation/#basic_ops_modify_topic">Apache Kafka Operations documentation</a> covers <code>kafka-topics.sh --alter</code> directly, including that partition count can only increase on a live topic and that existing message-to-partition assignments are never touched by the change — the exact two claims this lesson rests on. Not fetched fresh live this round (no working <code>WebFetch</code> tool, the same recurring gap prior rounds have each named) and no broker was reachable to run the call for real either (see the honesty note above); today's claims come from Day 5's and Day 28's own already-published reasoning about the partitioner's count-dependent hash reduction, applied to the <code>--alter</code> case specifically — confirm the flag's exact current syntax and run it for real in your own stack before relying on it against production data. Kleppmann's <em>Designing Data-Intensive Applications</em> ch. 6, already this course's cited source for Day 28's partitioning framing, covers hash-based partitioning schemes and the rebalancing cost they impose in more general terms than Kafka's own docs, useful background for why some systems (not this one) avoid ever changing partition count at all.</p>
+
+<p class="next">New terms today are added to the <a href="../reference/glossary.html">glossary</a> under Day 80.<br>
+<strong>Next up:</strong> this round gave Kafka a genuinely new build — actually running <code>--alter --partitions</code> against the real topic, which Day 28 had only reasoned about — but could not itself reach a live broker to capture real terminal output (see the honesty note above), the same standing sandbox gap Day 74 and others already named; a fresh pair of eyes with a reachable broker should run sections 3–6 for real and correct any exact numbers that differ in shape from what's shown. Left open and named again: what a consumer-side rebalance looks like at the exact moment partition count changes mid-run (today's build is before-alter / after-alter with no consumer actively polling during the call itself), lowering partition count (Kafka has no mechanism for it at all, a genuine dead end rather than a deferred build), and every standing item prior rounds have already named — the <code>airflow db migrate</code>/<code>airflow dags test</code> approval-gate block (now forty-six rounds, 35-80), Day 71's and Day 73's closed Airflow follow-ups, Day 70's dbt composite-key constraint, Day 77's <code>replay_dead_letters.py</code> exit-code gap, and folding Day 78's Hooks and operations citation into <code>RESOURCES.md</code> properly. A future round's gap-scan should weigh dbt next, since Kafka and Airflow have each had the two most recent fresh-topic rounds now.<br><br>
+💬 Anything unclear — why raising partition count can't be undone, or what a mid-run consumer would actually see during the alter? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

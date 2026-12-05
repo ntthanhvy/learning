@@ -302,6 +302,8 @@
       file: "lessons/0146-str-findall.html" },
     { n: 147, date: "2026-12-04", title: "Series.truncate() / DataFrame.truncate(): label-range slicing that refuses an unsorted index, where .loc[] silently doesn't",
       file: "lessons/0147-truncate.html" },
+    { n: 148, date: "2026-12-05", title: "Series.str.isdigit() / isnumeric() / isdecimal(): three different \"is this a number?\" checks, and the NaN-vs-False dtype trap",
+      file: "lessons/0148-str-isdigit-isnumeric-isdecimal.html" },
   ];
 
   const REFS = [

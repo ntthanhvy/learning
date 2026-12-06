@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 81 · dbt: on-run-start, and reading {{ results }}'s own per-node status</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">Data Pipelines · Day 81 · ~20 min · 6 Dec 2026</p>
+<h1>dbt: on-run-start, and reading {{ results }}'s own per-node status</h1>
+<p class="byline">Today's tangible win: an <code>on-run-start</code> hook that stamps the moment a <code>dbt build</code> invocation begins into the same <code>dbt_run_log</code> table Day 78 built, and a sharper <code>on-run-end</code> hook that reads <code>{{ results }}</code> node-by-node instead of just counting it — so <code>dbt_run_log</code> finally records how many nodes actually <em>passed</em> versus how many were attempted, closing the exact gap Day 78 named and three rounds since kept leaving open.</p>
+
+<div class="callout"><strong>Before today — confirm Day 78's hook and table are both still in place:</strong> today extends them; it doesn't replace either.
+<pre><code>cd food_delivery_pipeline
+docker compose exec -T postgres psql -U fdp -d fdp -c \
+  "SELECT invocation_id, finished_at, model_count FROM dbt_dev.dbt_run_log ORDER BY finished_at DESC LIMIT 1;"
+uv run --project ../dbt_env dbt build --select fct_orders</code></pre>
+Expected: the query returns at least one row from Day 78's own runs, and the build still prints <code>1 of 1 OK hook: fct_orders.post-hook.0 .......................... [ANALYZE in 0.01s]</code> right after the model result line. If either is missing, finish Day 78 first — today only adds a column and a second hook around what's already there.</div>
+
+<h2>1 · Two things Day 78 left on the table, on purpose</h2>
+<p>Day 78 built two hooks and named two honest gaps in the same breath: it only ever added the "after" half of the invocation-level mechanism (<code>on-run-end</code>, never <code>on-run-start</code>), and its <code>dbt_run_log</code> row counted <code>{{ results | length }}</code> — every node dbt attempted — with no record of how many of those nodes actually succeeded. Three rounds since (78, 79, 80) each repeated both items in their own "Next up" paragraph without closing either. Today closes both, because they turn out to be the same mechanism applied twice: <code>on-run-start</code> is the identical <code>on-run-start</code>/<code>on-run-end</code> keyword pair one entry earlier in <code>dbt_project.yml</code>, and reading <code>{{ results }}</code> node-by-node is the same Jinja variable Day 78 already used, just iterated instead of piped straight into <code>| length</code>.</p>
+<p>Nothing here is new execution machinery. Day 78 already established that a hook is Jinja-templated SQL sent through the same connection dbt already holds open for the build — today reuses that exact mechanism at one more point in the invocation (the start, not just the end) and reads one more field off an object Day 78 already had in scope (<code>results</code>' own per-item <code>status</code>, not just its length).</p>
+
+<h2>2 · Build: widen <code>dbt_run_log</code> for a start timestamp and a pass count</h2>
+<p>Day 78's table only had room for a finish time and a flat node count. Add two columns — a nullable <code>started_at</code>, since the start-hook row is written before the matching end-hook row exists to pair with it, and a <code>passed_count</code> alongside the existing <code>model_count</code>:</p>
+<pre><code><span class="cm">-- setup/widen_run_log.sql -- run once by hand, not a dbt model</span>
+ALTER TABLE dbt_dev.dbt_run_log ADD COLUMN IF NOT EXISTS started_at timestamptz;
+ALTER TABLE dbt_dev.dbt_run_log ADD COLUMN IF NOT EXISTS passed_count integer;</code></pre>
+<pre><code>docker compose exec -T postgres psql -U fdp -d fdp -f setup/widen_run_log.sql</code></pre>
+<p>Expected: two <code>ALTER TABLE</code> lines, each echoing back <code>ALTER TABLE</code> — idempotent by <code>IF NOT EXISTS</code>, the same rerun-safety convention every schema-change script in this project has used since Day 1's own loader.</p>
+
+<h2>3 · Build: <code>on-run-start</code>, the identical keyword one step earlier</h2>
+<p>Add it to <code>dbt_project.yml</code> right beside the existing <code>on-run-end</code> block — same top level, project-wide, not nested under <code>models:</code>:</p>
+<pre><code><span class="cm"># dbt_project.yml -- add alongside the existing on-run-end block</span>
+on-run-start:
+  - <span class="str">"insert into {{ target.schema }}.dbt_run_log (invocation_id, started_at)
+     values ('{{ invocation_id }}', now())"</span></code></pre>
+<p><code>{{ invocation_id }}</code> is the same UUID Day 78 already used — dbt mints exactly one per command and hands it to every hook in that invocation, start or end, so the row <code>on-run-start</code> inserts here and the row <code>on-run-end</code> updates below share one identity with no extra bookkeeping. The <code>model_count</code> and <code>passed_count</code> columns stay <code>NULL</code> on this insert; <code>on-run-end</code> fills them in once it actually knows the answer.</p>
+
+<h2>4 · Build: <code>on-run-end</code> reading <code>results</code> node-by-node, not just its length</h2>
+<p>Replace Day 78's single-insert <code>on-run-end</code> block with two statements: a loop over <code>results</code> that counts how many nodes reported <code>status == 'success'</code>, and an <code>update</code> — not a second <code>insert</code> — against the row <code>on-run-start</code> already created this same invocation:</p>
+<pre><code><span class="cm"># dbt_project.yml -- replaces Day 78's on-run-end block</span>
+on-run-end:
+  - <span class="str">"{% set passed = results | selectattr('status', 'equalto', 'success') | list | length %}
+     update {{ target.schema }}.dbt_run_log
+     set finished_at = now(), model_count = {{ results | length }}, passed_count = {{ passed }}
+     where invocation_id = '{{ invocation_id }}'"</span></code></pre>
+<p>Each item in <code>results</code> carries a <code>node</code> (the resource dbt ran, with its own <code>unique_id</code>), a <code>status</code> (dbt's own success/failure/error verdict for that node), and a <code>message</code> — the same line the CLI itself prints per node. <code>selectattr('status', 'equalto', 'success')</code> is a plain Jinja filter, the same filter family Day 10's macros already used, keeping only the items whose <code>status</code> attribute equals the string <code>'success'</code>; piping that into <code>| list | length</code> counts them, the same shape as Day 78's own <code>| length</code> one filter longer. <code>update ... where invocation_id = '{{ invocation_id }}'</code> is what turns two separate hook firings into one row's story instead of two rows — the start-hook's insert and the end-hook's update share the one UUID the whole invocation was issued.</p>
+<pre><code>uv run --project ../dbt_env dbt build --select fct_orders</code></pre>
+<p>Expected — a new line before the build even starts, then the usual model result, then the updated end hook:</p>
+<pre><code>Running 1 on-run-start hook
+1 of 1 OK hook: on-run-start.0 .................................... [INSERT 0 1 in 0.01s]
+
+1 of 1 OK created sql incremental model dbt_dev.fct_orders ...... [INSERT 0 0 in 0.05s]
+1 of 1 OK hook: fct_orders.post-hook.0 .......................... [ANALYZE in 0.01s]
+
+Running 1 on-run-end hook
+1 of 1 OK hook: on-run-end.0 ..................................... [UPDATE 1 in 0.02s]
+
+Finished running ... in 0.91s.</code></pre>
+<pre><code>docker compose exec -T postgres psql -U fdp -d fdp -c \
+  "SELECT model_count, passed_count FROM dbt_dev.dbt_run_log ORDER BY finished_at DESC LIMIT 1;"</code></pre>
+<p>Expected — on a clean build, these two columns match, because every attempted node passed:</p>
+<pre><code> model_count | passed_count
+-------------+--------------
+           1 |            1
+(1 row)</code></pre>
+<p>Commit the updated <code>dbt_project.yml</code> and <code>setup/widen_run_log.sql</code>.</p>
+
+<div class="callout"><strong>Say this part out loud too — why <code>passed_count</code> can now genuinely diverge from <code>model_count</code>, and why that's the whole point:</strong> run <code>dbt build</code> against a project with one planted failing test (Day 3's own trick) and <code>model_count</code> stays the total node count while <code>passed_count</code> drops below it — a real, queryable signal that <em>something</em> in that invocation failed, without grepping log output or opening the CLI's own exit code. This is still coarser than <code>run_results.json</code>, which names <em>which</em> node failed; <code>dbt_run_log</code> answers "did last night's run have a problem," not "which model broke it" — a sharper version (one row per node per run, not one row per invocation) is a real, named, one-line follow-up, not built today, the same honesty shape Day 78 used for its own gap.</div>
+
+<div class="interview">
+<p><strong>Q: "Your on-run-end hook already counted nodes with results | length — why read status per node instead?"</strong> A strong answer, out loud: <em>"A flat length tells me how many nodes dbt attempted, not how many actually worked — a build where every single test fails still reports the same model_count as a build where everything passed, because length doesn't know about status, it just counts list items. results is a list of per-node result objects, each carrying its own status, message and node identity, so the fix isn't a new mechanism, it's reading one more field off an object I already had in scope. I filter with selectattr('status', 'equalto', 'success') and count what's left — now passed_count can genuinely diverge from model_count, and that gap is exactly the signal worth having: a cheap, queryable 'did last night's run have a problem' check with no log-grepping and no dependency on the CLI's own exit code."</em> The signal: recognizing that a coarser aggregate (length) and a finer one (a filtered count over the same list) aren't two different tools, just two different questions asked of the one object already available.</p>
+</div>
+
+<h2>Scope line</h2>
+<p>This lesson covers <code>on-run-start</code> (the identical <code>on-run-start</code>/<code>on-run-end</code> keyword pair, used for the first time on its "before" half) and reading <code>{{ results }}</code>'s own per-item <code>status</code> field via <code>selectattr</code>, closing the two gaps Day 78 named and Days 79-80 each repeated. It does not build a per-node log (one row per node per run, naming which model or test failed, not just how many) — named honestly above as the real next sharpening, since today's own <code>dbt_run_log</code> is still one row per invocation by design. It does not document every possible <code>status</code> value dbt can report (dbt's own <code>dbt-classes</code> reference names <code>status</code> only as "dbt's interpretation of runtime success, failure, or error" without enumerating the exact string values; today's hook only tests equality against the one value confirmed in dbt's own worked example, <code>'success'</code> — treat any other exact string as unconfirmed until read off a real failing <code>run_results.json</code>). No pandas, no Python-language teaching, no API/idempotency re-derivation — today's only new code is dbt YAML and Jinja-templated SQL, the same two languages every hooks lesson has used since Day 78.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory — no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="on-run-start and on-run-end are the same invocation-level hook mechanism, one firing before the first node and the other after the last one. The only thing that changes between them is which point in the build they attach to -- the syntax, the project-level placement in dbt_project.yml, and the connection they run through are all identical.">
+    <p class="stem">What is actually new about today's <code>on-run-start</code> hook, mechanically speaking?</p>
+    <button class="opt" data-ok>nothing; same keyword pair, used on its other half</button>
+    <button class="opt">it needs its own separate database connection to run</button>
+    <button class="opt">it can only run Python code, never Jinja-templated SQL</button>
+  </div>
+  <div class="q" data-why="results | length only counts how many items are in the list -- it has no idea what each item's status actually is, so a build where every node fails reports the exact same count as a build where every node passes. selectattr('status', 'equalto', 'success') filters the list down to items whose status field matches first, and length then counts only what survived that filter.">
+    <p class="stem">Why can't Day 78's own <code>results | length</code> tell you whether a build actually succeeded?</p>
+    <button class="opt" data-ok>length counts list items; it never reads any item's status</button>
+    <button class="opt">length only works correctly inside on-run-start, not on-run-end at all</button>
+    <button class="opt">results doesn't exist until a future dbt version ships it</button>
+  </div>
+  <div class="q" data-why="The start-hook's insert and the end-hook's update are two separate hook firings within the same invocation, tied together only by sharing the one invocation_id dbt mints for that whole command. Without matching on it in the update's where clause, the end hook would have no way to know which row to update, or might update every row in the table.">
+    <p class="stem">What ties together today's <code>on-run-start</code> insert and <code>on-run-end</code> update into one row's story?</p>
+    <button class="opt" data-ok>both reference the one invocation_id that invocation was issued</button>
+    <button class="opt">dbt automatically merges any two rows inserted seconds apart</button>
+    <button class="opt">the table's primary key silently overwrites on every insert</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> dbt Labs' <a href="https://docs.getdbt.com/reference/project-configs/on-run-start-on-run-end">on-run-start &amp; on-run-end</a> reference page (fetched live this round), which documents the shared YAML syntax for both hooks and confirms <code>results</code> is available only inside <code>on-run-end</code>, not <code>on-run-start</code> — exactly why today's start-hook can only stamp a timestamp, not a count. The per-item attributes used today (<code>node</code>, <code>status</code>, <code>message</code>) are documented on the <a href="https://docs.getdbt.com/reference/dbt-jinja-functions/on-run-end-context">on-run-end context</a> page, fetched live this round alongside it, with its own worked example reading <code>res.node.unique_id</code> and <code>res.status</code> off each item in the loop — the same shape today's <code>selectattr</code> filters against.</p>
+
+<p class="next">New terms today are added to the <a href="../reference/glossary.html">glossary</a> under Day 81.<br>
+<strong>Next up:</strong> this round closed the two gaps Day 78 named and Days 79 and 80 each repeated without touching — <code>on-run-start</code> itself, and reading <code>{{ results }}</code> for a real pass/fail signal instead of a flat count. Left open and named again: a genuine per-node log (one row per node per run, naming which model or test failed, not just an invocation-level pass/fail count — today's own honest scope line above), the exact enumerated <code>status</code> string values dbt can report beyond the confirmed <code>'success'</code> (not documented on any page fetched this round), Day 71's still-hardcoded <code>list_city_configs()</code> TODO, a same-instance <code>map_index_template</code> self-pull workaround (Day 79's own closed-but-partial finding), Day 70's dbt composite-key constraint (still blocked), Day 77's <code>replay_dead_letters.py</code> exit-code gap, and folding Day 78's Hooks and operations citation into <code>RESOURCES.md</code> properly (still not done, three rounds running). The <code>airflow db migrate</code>/<code>airflow dags test</code> approval-gate block remains the standing, unresolved environment limitation (now forty-seven rounds, 35-81) — still worth a human granting it once. With today's round, dbt has had the most recent fresh-topic attention; a future round's gap-scan should weigh Kafka or Airflow next, or whichever named follow-up or learner signal turns up first, rather than assuming dbt again by default.<br><br>
+💬 Anything unclear — why on-run-start can't see results, or what a real per-node log table would need to look like? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

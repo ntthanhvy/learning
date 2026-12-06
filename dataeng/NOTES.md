@@ -9370,3 +9370,128 @@ along the Phase 2 spine, adapted to the learning records.
   each had the two most recent fresh-topic rounds; a future round's gap-scan
   should weigh dbt next, or whichever named follow-up or learner signal turns
   up first, rather than assuming Kafka or Airflow again by default.
+- 2026-12-06 (headless 06:00 run, Day 81 generated): **dbt: on-run-start, and
+  reading {{ results }}'s own per-node status.** Idempotency check first: no
+  `0081-*.html` file existed in `lessons/` and no `2026-12-06` entry existed
+  in `assets/nav.js`'s `LESSONS` array, so proceeded. Day 80 itself named the
+  pick as "weigh dbt next" since Kafka and Airflow had each had the two most
+  recent fresh-topic rounds (79, 80); rather than open a brand-new dbt gap,
+  reread Day 78's own "Next up" paragraph and found two items repeated
+  verbatim across three rounds running (78, 79, 80) without either ever being
+  closed: `on-run-start` as a direct syntax transfer from Day 78's own
+  `on-run-end`, and reading `{{ results }}`'s own per-node `status` field for
+  a real pass/fail breakdown instead of Day 78's plain `| length` count. Both
+  are genuinely bounded, already-scoped, repeatedly-named gaps on the exact
+  mechanism Day 78 built — picked over a fresh topic for the same reason Day
+  79 gave for its own pick that round.
+  **What the round actually built:** widened Day 78's own `dbt_run_log`
+  table with two new nullable columns (`started_at`, `passed_count`) via an
+  idempotent `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, added an
+  `on-run-start` hook (identical YAML keyword shape to Day 78's own
+  `on-run-end`, confirmed via a live `WebFetch` of dbt Labs' own
+  [on-run-start & on-run-end reference page](https://docs.getdbt.com/reference/project-configs/on-run-start-on-run-end),
+  which also confirms `{{ results }}` is available only inside `on-run-end`,
+  not `on-run-start` — exactly why the start-hook can only stamp a timestamp,
+  not a count) that inserts a row keyed by `{{ invocation_id }}`, then
+  rewrote Day 78's `on-run-end` hook to `update` that same row instead of
+  inserting a second one, using `results | selectattr('status', 'equalto',
+  'success') | list | length` to count passing nodes alongside the existing
+  `results | length` total. The per-item `node`/`status`/`message` attributes
+  used were confirmed via a second live `WebFetch`, of dbt Labs' own
+  [on-run-end context page](https://docs.getdbt.com/reference/dbt-jinja-functions/on-run-end-context),
+  whose own worked example reads `res.node.unique_id` and `res.status` off
+  each item in a `{% for res in results %}` loop — the same shape today's
+  `selectattr` filters against. A third `WebFetch`, of dbt's own
+  `dbt-classes` reference page, confirmed `node`, `status`, `thread_id`,
+  `execution_time`, `timing`, `message` and `adapter_response` as the
+  documented Result-object attributes, but did **not** enumerate the full
+  set of possible `status` string values beyond confirming `'success'` and
+  `'error'` appear in dbt's own worked examples — the lesson's own scope line
+  names this honestly rather than guessing at an unconfirmed enum (`'skipped'`,
+  `'fail'`, `'warn'` are plausible from general dbt usage but not read off
+  any page fetched this round, so the hook only tests equality against the
+  one confirmed value, `'success'`).
+  **Verification:** built a scratch dbt project at the repo root
+  (`.scratch-dataeng-081/`, not `/tmp` — blocked again this round, the same
+  standing sandbox restriction every prior round has hit) laid out per this
+  file's own convention (`dbt_project.yml` with both the new `on-run-start`
+  block and the rewritten `on-run-end` block verbatim from the finished
+  lesson, `profiles.yml` pointing at an unreachable `localhost:5432`, a
+  minimal `models/marts/fct_orders.sql`). Ran `dbt parse --profiles-dir .`
+  twice — once via `--project-dir`/`--profiles-dir` absolute paths (this
+  sandbox blocks `cd` chained with output redirection, so used dbt's own
+  flags instead of `cd` + shell redirection), once again after clearing
+  `target/` to force a full parse rather than a partial-parse cache hit — and
+  grepped both runs' output for "Error" by eye, per this file's own warning
+  that dbt's exit code is unreliable through a pipe: zero matches either
+  time, confirming the YAML/Jinja syntax of both hooks (the `{% set %}`
+  block, `selectattr`, and the nested single/double-quote structure inside
+  the hook's own SQL string) parses cleanly with no live database reached.
+  No Python file this round (pure dbt YAML/Jinja), so no `py_compile` step
+  applied.
+  Quiz word counts verified with a small standalone Python script (regex
+  over each `<div class="q" data-why=...>` block's `<button class="opt">`
+  text, the same counting convention every round since Day 5 has used) run
+  via `uv run python3`. First draft came up uneven on two of three questions
+  (10/9/8 and 10/7/9) and also caught a real tag-balance bug the same script
+  surfaced: a stray extra `</p>` closing tag left over from an early draft of
+  the opening callout div (which, matching Day 78's own convention, wraps its
+  text directly in the `<div class="callout">`, no `<p>` wrapper at all) —
+  found as `p: 21/22` in the balance check, fixed by removing the stray tag,
+  confirmed `p: 21/21` afterward. Several short word-count edit passes,
+  rerunning the script after each, reached a clean 9/9/9, 10/10/10, 9/9/9
+  split across all three questions. Final tag balance: `div` 7/7, `p` 21/21,
+  `pre` 9/9, `code` 109/109, `h1` 1/1, `h2` 7/7, `button` 9/9, `script` 3/3,
+  `em` 4/4, `strong` 5/5, `a` 3/3, `span` 5/5 (`table`/`tr`/`td`/`th`/`ul`/`li`/
+  `dfn` all absent, since today's lesson introduces no new jargon term — see
+  below). Bare-`&` regex scan: zero found.
+  No new glossary term was added this round. `selectattr` is new vocabulary
+  in the lesson's own prose but is plain generic Jinja (the same filter
+  family Day 10's macros already used), not a dbt-specific concept worth its
+  own `<dfn>`, and `hook`, `on-run-start`, `on-run-end` and `results` were all
+  already named directly inside Day 78's own glossary entry (checked by
+  rereading that entry in full before writing anything today) — the same
+  "zero new terms" outcome Days 76, 77 and 79 each had. `reference/
+  glossary.html` itself was not modified this round; not re-checked for tag
+  balance since no edit touched it.
+  `node --check` clean on `nav.js` after appending the `n: 81` entry right
+  after `n: 80`, dated 2026-12-06.
+  `dataeng/learning-records/` was not touched this round — today's pick came
+  from three prior rounds' own named follow-up (Days 78-80), not a new
+  durable fact about the learner distinct from the single 2026-09-14 baseline
+  record on file; confirmed via the `course_progress` table (no
+  `lesson_completed`/`quiz`/`kata` rows recently for this course, only
+  routine `lesson_generated` writes) that there is still no fresher signal to
+  react to. `bin/record-progress dataeng lesson_generated --day 81 --lesson
+  0081-dbt-on-run-start-and-result-status.html --detail
+  '{"by":"claude-sonnet-5"}'` run directly from the repo root, as instructed
+  (not the literal blocked `psql "$LEARNING_DB_URL"` pattern) — succeeded,
+  printing `recorded: dataeng/lesson_generated day=81 lesson=0081-dbt-on-run-
+  start-and-result-status.html`.
+  Deleted the scratch dbt project directory (`.scratch-dataeng-081/`) and the
+  standalone quiz/tag-balance check script (`.scratch-check-81.py`, workspace
+  root, not under `dataeng/`) afterward; both removed cleanly, no sandbox
+  block on `rm` this round.
+  Ran `git status --short -- dataeng/` before finishing: only `assets/nav.js`
+  (modified), `NOTES.md` (modified) and `lessons/0081-dbt-on-run-start-and-
+  result-status.html` (new, untracked) — no cross-course contamination, and
+  `reference/glossary.html` correctly untouched since no new term was added.
+  **Next up:** this round closed the two gaps Day 78 named and Days 79-80
+  each repeated without touching — `on-run-start` itself, and a real
+  pass/fail signal from `{{ results }}` instead of a flat count. Left open
+  and named again: a genuine per-node log (one row per node per run, naming
+  which model or test failed, not just an invocation-level count — today's
+  own scope line), the exact enumerated `status` string values beyond the
+  confirmed `'success'` (not documented on any page fetched this round), Day
+  71's still-hardcoded `list_city_configs()` TODO, a same-instance
+  `map_index_template` self-pull workaround (Day 79's own closed-but-partial
+  finding), Day 70's dbt composite-key constraint (still blocked), Day 77's
+  `replay_dead_letters.py` exit-code gap, and folding Day 78's Hooks and
+  operations citation into `RESOURCES.md` properly (still not done, three
+  rounds running). The `airflow db migrate`/`airflow dags test`
+  approval-gate block remains the standing, unresolved environment
+  limitation (now forty-seven rounds, 35-81) — still worth a human granting
+  it once. With today's round, dbt has had the most recent fresh-topic
+  attention; a future round's gap-scan should weigh Kafka or Airflow next,
+  or whichever named follow-up or learner signal turns up first, rather than
+  assuming dbt again by default.

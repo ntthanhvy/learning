@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 129 · tarfile: reading and writing .tar archives</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">Python Intensive · Lesson 129 · ~20 min · 6 Dec 2026</p>
+<h1><code>tarfile</code>: reading and writing <code>.tar</code> archives</h1>
+<p class="byline">Day 128 was fresh day 1 of the Days 128-130 cycle; today is fresh day 2. Day 64's <code>zipfile</code> lesson covered the <code>.zip</code> format end to end, but the Unix world's own archive format — <code>.tar</code>, and its compressed cousin <code>.tar.gz</code> — is what build artifacts, container image layers, and most Linux software distributions actually ship as. <code>tarfile</code> is the standard-library module that reads and writes it, with an API deliberately shaped like Day 64's <code>zipfile</code> so almost everything carries straight over — plus one real difference worth learning on purpose.</p>
+
+<div class="callout"><strong>Bridge from <code>zipfile</code> (Day 64):</strong> <code>ZipFile</code> and <code>TarFile</code> read and write different byte formats, but the shape is the same: both are opened as a context manager, both list members without extracting them, both can read one member's bytes directly, and both have an <code>extractall()</code> for "unpack everything." The one place they genuinely diverge — extraction safety defaults — is section 3 below.</div>
+
+<h2>1 · Opening a <code>.tar.gz</code>: <code>tarfile.open()</code> and its mode strings</h2>
+<p><code>tarfile.open()</code> plays the same role <code>zipfile.ZipFile()</code> did on Day 64, but its mode string also names the compression, the way Day 126's <code>gzip.open()</code> mode did:</p>
+<pre><code><span class="kw">import</span> tarfile
+
+<span class="kw">with</span> tarfile.<span class="kw">open</span>(<span class="str">"archive.tar.gz"</span>, <span class="str">"w:gz"</span>) <span class="kw">as</span> tf:
+    tf.add(<span class="str">"src/report.csv"</span>, arcname=<span class="str">"report.csv"</span>)
+    tf.add(<span class="str">"src/logs/app.txt"</span>, arcname=<span class="str">"logs/app.txt"</span>)
+<span class="cm"># confirmed live: a 2-member archive this small came out 259 bytes</span></code></pre>
+<p><dfn data-en="tarfile.open(path, mode) opens a .tar archive for reading or writing; the mode string names both the direction (r/w/a) and the compression after a colon -- 'w:gz' writes a gzip-compressed tar, 'r:gz' reads one back, plain 'r'/'w' with no colon suffix means uncompressed -- confirmed live, a 2-member archive written with 'w:gz' came out 259 bytes and read back with 'r:gz' exactly" data-vn="giữ nguyên &quot;tarfile.open()&quot; — mở archive .tar để đọc hoặc viết; chuỗi mode nêu cả hướng (r/w/a) và loại compression sau dấu hai chấm -- 'w:gz' viết tar đã gzip, 'r:gz' đọc lại; 'r'/'w' trơn không compression; xác nhận trực tiếp archive 2 member nhỏ ra 259 byte, đọc lại đúng bằng 'r:gz'"><code>tarfile.open()</code></dfn>'s mode works like Day 126's <code>gzip.open()</code> mode plus a direction letter: <code>"w:gz"</code> writes a gzip-compressed tar, <code>"r:gz"</code> reads one back, and a plain <code>"r"</code>/<code>"w"</code> with no colon suffix means uncompressed — the readable-but-bigger choice. <code>tf.add(path, arcname=...)</code> behaves exactly like Day 64's <code>zf.write(path, arcname=...)</code>: without <code>arcname</code>, the full source path gets stored inside the archive instead of a clean internal name.</p>
+
+<h2>2 · Listing and reading members without extracting</h2>
+<pre><code><span class="kw">with</span> tarfile.<span class="kw">open</span>(<span class="str">"archive.tar.gz"</span>, <span class="str">"r:gz"</span>) <span class="kw">as</span> tf:
+    tf.getnames()                      <span class="cm"># confirmed live: ['report.csv', 'logs/app.txt']</span>
+    f = tf.extractfile(<span class="str">"report.csv"</span>)
+    f.read()                           <span class="cm"># confirmed live: b'a,b\n1,2\n' -- exact original bytes</span></code></pre>
+<p><dfn data-en="getnames()/getmembers() list every member's path (or full TarInfo metadata object) inside a tar archive without extracting anything to disk -- the direct equivalent of zipfile's namelist() from Day 64" data-vn="giữ nguyên &quot;getnames()&quot;/&quot;getmembers()&quot; — liệt kê path (hoặc object TarInfo đầy đủ metadata) của mọi member trong archive, không giải nén gì cả -- tương đương namelist() của zipfile Day 64"><code>tf.getnames()</code></dfn> lists every member's path with no extraction, the direct equivalent of Day 64's <code>namelist()</code>; <code>tf.getmembers()</code> returns the same members as full <code>TarInfo</code> objects instead of bare path strings, carrying size, permissions, and modification time per member the way Day 124's <code>os.stat_result</code> did for a plain file. <dfn data-en="extractfile(name) returns a file-like object for reading one member's bytes directly, with nothing written to disk and no other member touched -- confirmed live, reading 'report.csv' out of the archive returned the exact original bytes; the direct equivalent of zipfile's zf.open(name) from Day 64" data-vn="giữ nguyên &quot;extractfile()&quot; — trả về object giống file để đọc bytes của 1 member trực tiếp, không viết gì ra disk, không đụng member khác -- tương đương zf.open() của zipfile Day 64"><code>tf.extractfile(name)</code></dfn> is the read-one-member-in-place move — confirmed live, reading <code>"report.csv"</code> back out returned the exact original <code>b'a,b\n1,2\n'</code> with nothing written to disk, the direct equivalent of Day 64's <code>zf.open(name)</code>.</p>
+
+<h2>3 · Where <code>tarfile</code> genuinely differs: the extraction <code>filter</code></h2>
+<p>Day 64's path-traversal callout for <code>zipfile</code> applies here too — a crafted member named <code>../evil.txt</code> could try writing outside the destination directory — but <code>tarfile</code> makes the defense an explicit, named argument rather than quiet internal behavior:</p>
+<pre><code><span class="kw">with</span> tarfile.<span class="kw">open</span>(<span class="str">"evil.tar"</span>) <span class="kw">as</span> tf:
+    tf.extractall(<span class="str">"dest/"</span>, filter=<span class="str">"data"</span>)
+<span class="cm"># confirmed live: raises tarfile.OutsideDestinationError for a member named '../evil.txt'</span></code></pre>
+<p><dfn data-en="the filter argument to extractall()/extract(), confirmed live on this course's Python 3.14 interpreter to default to 'data' when omitted entirely -- 'data' blocks absolute paths, paths/symlinks that resolve outside the destination, and device files; 'fully_trusted' disables every check and should only be used on an archive you already trust completely. Confirmed live: passing filter='data' explicitly on a member named '../evil.txt' raised tarfile.OutsideDestinationError rather than writing outside the destination" data-vn="giữ nguyên &quot;filter=&quot; — tham số của extractall()/extract(); xác nhận trực tiếp trên Python 3.14 của khoá này, mặc định khi không truyền là 'data' -- chặn absolute path, path/symlink trỏ ra ngoài destination, và device file; 'fully_trusted' tắt hết check, chỉ dùng khi archive đã chắc chắn an toàn. Xác nhận trực tiếp: truyền filter='data' trên member tên '../evil.txt' raise tarfile.OutsideDestinationError thay vì viết ra ngoài destination"><code>filter=</code></dfn> is the one place today's module genuinely outgrows Day 64's: Python 3.12 added this argument, and as of Python 3.14 — the interpreter running this course, confirmed live — <code>filter</code> now defaults to <code>"data"</code> even when left out entirely, where it previously defaulted to the no-restrictions <code>"fully_trusted"</code> behavior. Confirmed live on this interpreter: a hand-built archive with one member named <code>"../evil.txt"</code> raised <code>tarfile.OutsideDestinationError</code> both with <code>filter="data"</code> passed explicitly and with <code>filter</code> left out altogether — the new default already catches it. On an older Python before this default changed, passing <code>filter="data"</code> explicitly was the only way to get that protection; <code>zipfile.extractall()</code> (Day 64) has no equivalent named argument at all, leaning instead on its own quieter internal path-safety check.</p>
+
+<div class="callout"><strong>Where pandas/NumPy go from here:</strong> <code>pandas.read_csv()</code> can read a member's path straight out of a <code>.tar.gz</code> the same incidental way it can read from inside a <code>.zip</code> (Day 64), but building, listing, or safely extracting the archive itself is never a DataFrame's job — that stays <code>tarfile</code>'s. Not covered further here, per <code>MISSION.md</code>.</div>
+
+<h2>Try it — self-checking practice (~20 min)</h2>
+<p>Open <code>practice/129_tarfile_tar_archives.py</code>, follow the TODOs, and re-run until every check prints ✓:</p>
+<pre><code>cd ~/learning/python &amp;&amp; uv run python3 practice/129_tarfile_tar_archives.py</code></pre>
+<p>Standard library only — no <code>--with</code> flag needed. Exercises: writing two files into a new <code>.tar.gz</code> archive with chosen internal names via <code>add(..., arcname=...)</code>, listing an archive's members with <code>getnames()</code> without extracting anything, reading one member's bytes directly with <code>extractfile()</code>, and confirming <code>extractall(filter="data")</code> rejects a member whose name tries to escape the destination directory.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory — no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="'w:gz' names both the direction (write) and the compression (gzip) in one mode string, the same colon-separated shape 'r:gz' uses for reading one back. A plain 'w' with no colon suffix writes an uncompressed tar instead.">
+    <p class="stem">What does the mode string <code>"w:gz"</code> passed to <code>tarfile.open()</code> mean?</p>
+    <button class="opt" data-ok>write a brand-new archive, compressed with gzip</button>
+    <button class="opt">read an existing archive without any compression</button>
+    <button class="opt">append new members onto an existing tar</button>
+  </div>
+  <div class="q" data-why="extractfile(name) returns a file-like object for one member's bytes with nothing written to disk and no other member touched -- confirmed live, it returned the exact original bytes of 'report.csv'. extractall() is the one that writes every member out as real files on disk.">
+    <p class="stem">What does <code>tf.extractfile("report.csv")</code> do, confirmed live in this lesson?</p>
+    <button class="opt" data-ok>returns just that member's own bytes, writing nothing to disk</button>
+    <button class="opt">extracts every member in the archive onto disk right now</button>
+    <button class="opt">renames that member's path inside the archive to something new</button>
+  </div>
+  <div class="q" data-why="Confirmed live on this course's Python 3.14 interpreter: filter defaults to 'data' even when left out of the extractall() call entirely, a change from 3.12-3.13 where the explicit filter argument existed but the implicit default still behaved like the no-restrictions 'fully_trusted' mode.">
+    <p class="stem">Confirmed live on this Python 3.14 interpreter, what happens if <code>filter=</code> is left out of <code>extractall()</code> entirely?</p>
+    <button class="opt" data-ok>it defaults to "data" anyway and blocks the outside-destination member</button>
+    <button class="opt">extraction always fails immediately, raising a plain TypeError right away</button>
+    <button class="opt">it silently falls back to the old no-restrictions fully_trusted behavior</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> the standard library's <a href="https://docs.python.org/3/library/tarfile.html"><code>tarfile</code></a> docs — covers every compression mode (<code>gz</code>/<code>bz2</code>/<code>xz</code>/<code>zst</code>), <code>TarInfo</code>'s full attribute set, streaming modes for pipes, and the "Extraction filters" section cited directly above for the <code>filter=</code> default-change history across 3.12-3.14.</p>
+
+<p class="next">New terms today are in the <a href="../reference/glossary.html#day129">glossary</a> under Day 129.<br>
+Cadence note: today is fresh day 2 of the Days 128-130 cycle — Day 130 should be fresh day 3, then Day 131 the next review day, spanning Days 128-130. <code>calendar</code> and <code>socket</code> remain the two longest-standing ruled-out candidates (thin content and scope-depth respectively); <code>selectors</code>, <code>sched</code>, and <code>signal</code> stay parked for the OS/event-loop depth <code>MISSION.md</code> excludes. Correction carried forward: Day 128's closing note misnamed <code>textwrap</code> as a fresh standing candidate — it is not; <code>textwrap</code> was already taught on Day 55 (one paragraph plus its own glossary row), confirmed already once before on Day 120 and re-confirmed here by direct inspection of Day 55's own HTML — it should stop recurring on this list. Other genuinely zero-hit, in-scope candidates surfaced this round for a future pick: <code>tarfile</code> (now closed by today), <code>tomllib</code> (used incidentally inside Day 10's own practice file since Day 10, same "used but never its own lesson" gap <code>tempfile</code> was in before Day 65 — a real option if a future round wants it), <code>fileinput</code>, <code>reprlib</code>, and <code>keyword</code>.<br><br>
+💬 Anything unclear — <code>getnames()</code> vs. <code>extractfile()</code>, or why <code>filter="data"</code> matters even on a trusted-looking archive? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

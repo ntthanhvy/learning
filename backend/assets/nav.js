@@ -312,6 +312,8 @@
       file: "lessons/0151-efcore-executeupdate-navigations-select-projection.html" },
     { n: 152, date: "2026-12-05", title: "ExecuteUpdate runs alone -- BeginTransaction is how you group it with others",
       file: "lessons/0152-efcore-executeupdate-transactions-begintransaction.html" },
+    { n: 153, date: "2026-12-06", title: "ExecuteUpdate's four named limits, closing out the five-lesson arc",
+      file: "lessons/0153-efcore-executeupdate-limitations.html" },
   ];
 
   const REFS = [

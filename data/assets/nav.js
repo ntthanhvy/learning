@@ -304,6 +304,8 @@
       file: "lessons/0147-truncate.html" },
     { n: 148, date: "2026-12-05", title: "Series.str.isdigit() / isnumeric() / isdecimal(): three different \"is this a number?\" checks, and the NaN-vs-False dtype trap",
       file: "lessons/0148-str-isdigit-isnumeric-isdecimal.html" },
+    { n: 149, date: "2026-12-06", title: "Series.str.partition() / rpartition(): split on ONE occurrence only, always 3 columns, never NaN-padded",
+      file: "lessons/0149-str-partition-rpartition.html" },
   ];
 
   const REFS = [

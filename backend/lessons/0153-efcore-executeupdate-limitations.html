@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 153 · ExecuteUpdate's four named limits, closing out the five-lesson arc</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+<p class="kicker">Backend Foundations · Lesson 153 · ~20 min</p>
+<h1>ExecuteUpdate's four named limits, closing out the five-lesson arc</h1>
+<p class="byline">Lessons 149-152 each quoted a piece of the docs' own "Limitations" section for <code>ExecuteUpdate</code>/<code>ExecuteDelete</code>, then deferred it to "a future lesson." Four items are still sitting there, never demonstrated: no reading a row's original value back out, no batching several calls into one round trip, one table per statement, and relational providers only. This lesson closes all four out, so nothing from that list is left standing before the arc moves on.</p>
+
+<h2>1 · No original-value retrieval after the write</h2>
+<p>A SQL <code>UPDATE</code> or <code>DELETE</code> can use an <code>OUTPUT</code>/<code>RETURNING</code> clause at the database level to hand back the row's values as they stood before the change. Per the docs: "While the SQL UPDATE and DELETE statements allow retrieving original column values for the rows affected, this isn't currently supported by <code>ExecuteUpdate</code> and <code>ExecuteDelete</code>." Both methods only ever give back one number -- how many rows matched -- never the data itself:</p>
+<pre><code><span class="kw">int</span> rowsDeleted = <span class="kw">await</span> context.Blogs
+    .Where(b =&gt; b.Rating &lt; <span class="dv">3</span>)
+    .ExecuteDeleteAsync();
+<span class="cm">// rowsDeleted tells you *how many* rows were removed.
+// It cannot tell you what any of their Name or Rating values were.</span></code></pre>
+<p>If a caller needs to know what a row held right before it was wiped out -- for an audit log, say -- <code>ExecuteDelete</code> alone can't supply that. The only documented way to get both the data and the bulk-write efficiency is to query first (reading the values you need), then issue the <code>ExecuteDelete</code> as a second, separate step, accepting that the two aren't atomic with each other the way Lesson 152's <code>BeginTransaction</code> at least lets you group the writes themselves.</p>
+
+<h2>2 · No batching multiple calls into one round trip</h2>
+<p>Lesson 152 covered how to group several <code>ExecuteUpdate</code> calls into one all-or-nothing transaction. That's about correctness, not network cost -- <code>BeginTransaction</code> doesn't reduce how many times the app talks to the database. Per the docs: "Multiple invocations of these methods cannot be batched. Each invocation performs its own roundtrip to the database." Two calls inside one transaction are still two separate trips over the wire:</p>
+<pre><code><span class="kw">using</span> (<span class="kw">var</span> transaction = context.Database.BeginTransaction())
+{
+    context.Blogs.ExecuteUpdate(<span class="cm">/* round trip #1 */</span>);
+    context.Blogs.ExecuteUpdate(<span class="cm">/* round trip #2, still separate */</span>);
+    transaction.Commit();
+}</code></pre>
+<p>Contrast this with <code>SaveChangesAsync()</code>, which does <dfn data-en="EF Core's behavior, since EF Core 7 for most relational providers, of combining the individual INSERT/UPDATE/DELETE statements generated for several different tracked changes into fewer actual database round trips when SaveChanges runs -- distinct from ExecuteUpdate/ExecuteDelete, where each call is always its own round trip no matter how many are issued in sequence" data-vn="statement batching (giữ nguyên) — hành vi của EF Core (từ EF Core 7, với hầu hết relational provider), gộp nhiều câu INSERT/UPDATE/DELETE sinh ra từ nhiều tracked change khác nhau thành ít round trip thực tế hơn khi SaveChanges chạy -- khác ExecuteUpdate/ExecuteDelete, mỗi lệnh luôn là 1 round trip riêng dù gọi liên tiếp bao nhiều lần">statement batching</dfn> across the several statements one <code>SaveChanges()</code> call generates for multiple tracked changes, sending them together where the provider supports it. <code>ExecuteUpdate</code>/<code>ExecuteDelete</code> never get that treatment -- each call you write is exactly one round trip, full stop, whether or not it sits inside a shared transaction.</p>
+<div class="callout"><strong>Frontend-habit trap:</strong> this is easy to conflate with debouncing several UI events into one request. <code>BeginTransaction</code> changes what happens if something fails midway (all-or-nothing); it does not merge the requests themselves into fewer trips, the way a debounced search box turns five keystrokes into one fetch. Two <code>ExecuteUpdate</code> calls are always two trips, transaction or not.</div>
+
+<h2>3 · One table per statement</h2>
+<p>Per the docs: "Databases typically allow only a single table to be modified with UPDATE or DELETE." This isn't an EF Core-specific restriction -- it's the SQL engines underneath enforcing it, and <code>ExecuteUpdate</code>/<code>ExecuteDelete</code> inherit the limit because they translate directly into one plain <code>UPDATE</code> or <code>DELETE</code> statement each. Lesson 151 already ran into a shade of this: a <code>SetProperty</code> lambda can't reach across to a navigation property on a different table, and the fix there was a <code>Select</code> projection computing the cross-table value <em>before</em> <code>ExecuteUpdate</code> ever runs, so the statement <code>ExecuteUpdate</code> itself emits still only touches the one table being updated. There's no version of either method that writes to two different tables inside one call -- that always means two separate statements, whether written as two <code>ExecuteUpdate</code> calls or one <code>ExecuteUpdate</code> plus a <code>SaveChanges</code>.</p>
+
+<h2>4 · Relational providers only</h2>
+<p>Per the docs' final bullet: "These methods currently only work with relational database providers." EF Core also ships a provider for Azure Cosmos DB, a non-relational store with no SQL <code>UPDATE</code>/<code>DELETE</code> statement for <code>ExecuteUpdate</code>/<code>ExecuteDelete</code> to translate into. Calling either method against a <code>DbContext</code> configured for Cosmos DB has nothing to translate to and isn't supported. This is the same shape as Lesson 149's upsert gap: a LINQ method that exists for Postgres and SQL Server alike because both speak enough common SQL to share one translation, withheld entirely where that common ground doesn't exist, rather than shipped half-working.</p>
+
+<table class="cmp">
+<thead><tr><th>Limitation</th><th>What it rules out</th><th>Lesson that already brushed against it</th></tr></thead>
+<tbody>
+<tr><th>No original-value retrieval</th><td>reading a row's prior values back from the write itself</td><td>new today</td></tr>
+<tr><th>No batching across calls</th><td>combining several calls into fewer round trips</td><td>152's BeginTransaction (groups failure handling, not trips)</td></tr>
+<tr><th>Single table per statement</th><td>one call writing to two different tables at once</td><td>151's navigation/Select workaround</td></tr>
+<tr><th>Relational providers only</th><td>calling either method against Cosmos DB</td><td>149's upsert gap (same withheld-not-half-working shape)</td></tr>
+</tbody>
+</table>
+
+<h2>Scope line</h2>
+<p>This lesson covers all four bullets of the EF Core docs' own "Limitations" section for <code>ExecuteUpdate</code>/<code>ExecuteDelete</code>, closing out the thread Lessons 149-152 each named but deferred. It does not cover SQL Server's <code>MERGE</code> statement as that engine's own upsert equivalent to Lesson 149's Postgres <code>ON CONFLICT</code> gap (still open, named since Lesson 149), <code>BeginTransactionAsync()</code>'s own cancellation-token parameter, or nested/savepoint-based transaction control from inside an already-open transaction (Lesson 92's savepoints, from the SQL side) -- both named in Lesson 152's own Scope line and still not shown.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory, with no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="The docs state plainly that while SQL UPDATE/DELETE statements can retrieve original column values via a clause like OUTPUT or RETURNING, ExecuteUpdate and ExecuteDelete don't currently support this -- both only ever return the count of rows affected, never the row data itself.">
+    <p class="stem">What can <code>ExecuteDelete</code> tell you about the rows it just removed?</p>
+    <button class="opt" data-ok>only a count of how many rows were removed overall</button>
+    <button class="opt">every removed row's full prior data, returned automatically each time</button>
+    <button class="opt">only the single most recently removed row's own prior data</button>
+    <button class="opt">nothing at all -- not even a row count returns</button>
+  </div>
+  <div class="q" data-why="Per the docs, multiple invocations of ExecuteUpdate/ExecuteDelete cannot be batched -- each call always performs its own separate round trip to the database, regardless of whether several calls are wrapped together inside one BeginTransaction block for all-or-nothing failure handling.">
+    <p class="stem">Two <code>ExecuteUpdate</code> calls sit inside one <code>BeginTransaction</code> block. How many round trips does that take?</p>
+    <button class="opt" data-ok>two -- BeginTransaction groups failure handling, not the trips themselves</button>
+    <button class="opt">one -- BeginTransaction merges both calls into a single trip</button>
+    <button class="opt">zero -- both calls are deferred until Commit runs once</button>
+    <button class="opt">three -- BeginTransaction itself needs its own extra trip too</button>
+  </div>
+  <div class="q" data-why="The docs note that databases typically allow only a single table to be modified by one UPDATE or DELETE statement, and ExecuteUpdate/ExecuteDelete inherit that limit because each call translates into exactly one such statement -- Lesson 151's Select-projection workaround for navigation properties still only emits an UPDATE against the one table being changed.">
+    <p class="stem">Can one <code>ExecuteUpdate</code> call write to two different tables at once?</p>
+    <button class="opt" data-ok>no -- one UPDATE or DELETE statement modifies a single table</button>
+    <button class="opt">yes, whenever a Select projection joins the two tables together first</button>
+    <button class="opt">yes, but only across two entirely separate DbContext instances together now</button>
+    <button class="opt">yes, as long as both tables happen to share a key</button>
+  </div>
+  <div class="q" data-why="The docs' final Limitations bullet states these methods currently only work with relational database providers -- EF Core's non-relational Cosmos DB provider has no SQL UPDATE/DELETE statement for ExecuteUpdate/ExecuteDelete to translate into, so the methods are withheld entirely there rather than offered in a degraded form.">
+    <p class="stem">Why don't <code>ExecuteUpdate</code>/<code>ExecuteDelete</code> work against EF Core's Cosmos DB provider?</p>
+    <button class="opt" data-ok>Cosmos DB is non-relational, with no UPDATE/DELETE SQL to translate into</button>
+    <button class="opt">Cosmos DB actually forbids all bulk writes of any kind now</button>
+    <button class="opt">Cosmos DB requires a separate paid add-on license for that here</button>
+    <button class="opt">Cosmos DB only ever supports ExecuteUpdate, never ExecuteDelete at all today</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> <a href="https://learn.microsoft.com/en-us/ef/core/saving/execute-insert-update-delete">Microsoft Learn: ExecuteUpdate and ExecuteDelete — EF Core</a> — confirmed live via <code>WebFetch</code> before writing (the same page Lessons 149-152 all cited; today's lesson covers its "Limitations" section in full, the four bullets those lessons each named in a Scope line but never demonstrated). Lesson 149's own upsert-gap framing and Lesson 151's own navigation/<code>Select</code>-projection workaround are both referenced rather than re-derived here.</p>
+
+<p class="next">All new terms are in the <a href="../reference/glossary.html">glossary</a> — click any dotted term for a popup (English first, tiếng Việt second). <strong>Anything unclear? Ask your teacher</strong> — the agent that made this lesson. Ask in Vietnamese anytime; "tại sao" questions especially. Nếu chỗ nào chưa rõ, cứ hỏi lại bằng tiếng Việt cũng được.<br><br>
+<em>Next lesson:</em> open. Still no <code>lesson_completed</code>/quiz-outcome record exists for any lesson after 153 rounds — the honest next step remains a completion signal or a user-named track. The five-lesson <code>ExecuteUpdate</code> arc (149-153) is now complete end to end: shape and the upsert gap, the increment/concurrency trick, the navigation workaround, manual transactions, and today's four closing limitations. Fresh candidates for next round: SQL Server's <code>MERGE</code> statement as that engine's own upsert equivalent (named since Lesson 149, still not shown). HATEOAS (Lesson 97), checked twice already (Lessons 141, 142) and rejected both times on a thin-C#-angle basis, remains worth retiring as a standing candidate unless picked deliberately as a cold-start C# feature. Go's <code>select</code>-statement arbitration rules and Lesson 49's dead-letter queues remain deferred, unchanged since no fresh grep sweep ran on them this round.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

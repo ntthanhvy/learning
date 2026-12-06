@@ -13742,3 +13742,141 @@ unless picked deliberately as a cold-start C# feature. Go's
 `select`-statement arbitration rules and Lesson 49's dead-letter queues
 remain deferred for the same reasons prior rounds have recorded,
 unchanged by this round since no fresh grep sweep was run on them.
+
+## 2026-12-06 — Lesson 153: ExecuteUpdate's four named limits, closing out the five-lesson arc
+
+Headless run, automated 06:00 daily-lesson invocation. Idempotency
+confirmed first: no `lessons/0153-*.html` on disk and `nav.js`'s last
+entry was still `n: 152, date: "2026-12-05"` with no `n: 153` anywhere and
+no `2026-12-06` date present — safe to proceed. Read `MISSION.md`
+(unmodified), `RESOURCES.md`, all three `learning-records/` files (still
+none newer than Lesson 3, confirmed by listing the directory directly
+this round), Lessons 149 and 152 in full for cross-reference, and the
+tail of `NOTES.md` (Lessons 148-152) for conventions.
+
+Topic decision: closed out the five-lesson `ExecuteUpdate` arc (149-152)
+with the docs' own "Limitations" list, per this round's prompt naming it
+as the natural capstone — every one of Lessons 149, 151, and 152 had
+already quoted part of this same list in its own Scope line as "not
+covered," without ever demonstrating any of the four bullets. Weighed
+against the other standing candidates (SQL Server `MERGE`, Go's `select`
+arbitration, dead-letter queues, HATEOAS) and judged the Limitations
+close-out the better zone-of-proximal-development fit: it directly
+resolves four already-named-but-unshown threads rather than opening a
+fresh one, giving the five-lesson run an explicit ending before the
+course moves on. SQL Server `MERGE` was deliberately left open again —
+it answers Lesson 149's upsert gap specifically, not the Limitations
+arc, so folding it into today's lesson would have diluted the capstone's
+focus; it remains the clear next candidate.
+
+A fresh `WebFetch` of the same
+`learn.microsoft.com/en-us/ef/core/saving/execute-insert-update-delete`
+page Lessons 149-152 all cited confirmed verbatim the full "Limitations"
+bullet list used as this lesson's four sections: "While the SQL UPDATE
+and DELETE statements allow retrieving original column values for the
+rows affected, this isn't currently supported by `ExecuteUpdate` and
+`ExecuteDelete`"; "Multiple invocations of these methods cannot be
+batched. Each invocation performs its own roundtrip to the database.";
+"Databases typically allow only a single table to be modified with
+UPDATE or DELETE."; and "These methods currently only work with
+relational database providers." Also re-fetched and cross-checked the
+"Change tracking" and "Transactions" sections' own worked examples
+(already covered by Lessons 149 and 152) to confirm today's batching
+section's claim about `BeginTransaction` not reducing round trips is
+consistent with the docs' own four-separate-round-trips framing from
+Lesson 152's source text, and confirmed via the same fetch that EF
+Core's "relational providers only" constraint is stated as its own
+distinct bullet, not derived — the Cosmos DB contrast used to illustrate
+it in section 4 is this lesson's own reasonable extrapolation (EF Core
+does ship a documented Cosmos DB provider; see below) from "relational
+providers only," not a direct quote.
+
+One self-check flagged during drafting: section 4 claims EF Core "ships
+a provider for Azure Cosmos DB" as the non-relational contrast case.
+This is accurate per general EF Core documentation (Microsoft.EntityFrameworkCore.Cosmos
+is a long-standing officially supported provider) but was not re-verified
+via a dedicated fresh `WebFetch` of the Cosmos provider's own docs page
+this round — flagging this honestly rather than overstating the
+verification: the claim rests on prior general knowledge of EF Core's
+provider list, not a citation fetched this round. The four Limitations
+bullets themselves, which are the lesson's actual graded content, are
+all directly quoted from the freshly fetched primary source above.
+
+The lesson's one `dfn` term (`statement batching`, covering `SaveChanges`'s
+own EF-Core-7+ round-trip-combining behavior, contrasted against
+`ExecuteUpdate`/`ExecuteDelete`'s always-one-round-trip rule) is this
+lesson's own synthesis of the docs' "Change tracking"/batching framing,
+not a verbatim docs term — named here because Lesson 152's own
+`BeginTransaction` lesson left an open contrast (grouping failure
+handling vs. reducing round trips) that this lesson's section 2 needed a
+name for. Not compiled in a `dotnet` scratch project this round —
+confirmed directly this round that `dotnet`/`go` toolchains still hit an
+interactive-approval gate with no user present to grant it, same
+judgment call as every round since Lesson 103; verified instead by close
+reading against the freshly fetched primary source, whose four
+Limitations bullets this lesson quotes directly rather than paraphrases.
+
+Quiz word counts needed several rewrite-and-recount passes to converge,
+via a throwaway `node` scratch script (`/tmp/.scratch-backend-153/check.js`
+plus a per-option-printing companion `print_opts.js`, both left in
+`/tmp` outside the repo): first mechanical count read Q1 12/8/9/10, Q2
+10/10/10/10 (correct on the first pass), Q3 12/10/9/11, Q4 11/12/12/10 —
+three of four questions off by one or more words on multiple options.
+Converged after several passes to exactly 10/10/10/10 (Q1), 10/10/10/10
+(Q2), 11/11/11/11 (Q3), and 11/11/11/11 (Q4); exactly one `data-ok` and
+four options per question confirmed the same way, with "--" counted as
+its own token throughout (same convention Lesson 152's own count used).
+Other checks via the same scratch script: tag balance clean on div/p/
+code/pre/h1/h2/em/strong/a/table/tr/td/th/thead/tbody/dfn/button/script
+(div 6/6, p 16/16, code 54/54, pre 2/2, h1 1/1, h2 7/7, em 2/2, strong
+3/3, a 2/2, table/tr/td/th/thead/tbody 1/1, 5/5, 8/8, 7/7, 1/1, 1/1, dfn
+1/1, button 16/16, script 3/3); the lesson's one `dfn` term carries both
+`data-en=`/`data-vn=`; zero unescaped `&`; one `<!DOCTYPE html>`/
+`<html>`/`</html>`; three script tags in gloss/quiz/nav order; no `dfn`
+inside any `<pre>` block (same house rule every round since Lesson 150
+checks again).
+
+Registered Lesson 153 in `nav.js` (date 2026-12-06, today's actual
+generation date) right after `n: 152`; a count of `{ n: ` entries
+confirmed exactly 153 total after the edit. Added one row to
+`glossary.html` — `statement batching` — a duplicate-term grep confirmed
+no prior collision before adding, and a `<tr>` count (442 before, 443
+after) confirmed exactly one row added. No new `RESOURCES.md` line —
+same `learn.microsoft.com` page Lessons 149-152 already cited inline,
+not yet listed in `RESOURCES.md` itself, following that same precedent
+of citing EF-Core API docs inline in "Go deeper" rather than duplicating
+into `RESOURCES.md`. No new `learning-records/` file — the topic came
+from four standing named-but-unshown threads across Lessons 149, 151,
+and 152, not a new observation about the learner; `learning-records/`
+still has no entry newer than Lesson 3 (directory listing re-confirmed
+this round: `0001-baseline-frontend-mindset.md`,
+`0002-concurrency-vocabulary-gap-behind-go-week.md`,
+`0003-mission-adds-dotnet-stack.md`, nothing newer).
+
+DB: `bin/record-progress backend lesson_generated --day 153 --lesson
+0153-efcore-executeupdate-limitations.html --detail
+'{"by":"claude-sonnet-5"}'` invoked directly from the repo root, per the
+standing instruction to avoid any `psql "$LEARNING_DB_URL"` pattern —
+succeeded on the first try: `recorded: backend/lesson_generated day=153
+lesson=0153-efcore-executeupdate-limitations.html`.
+
+`git status --short backend/` run at the end of this round to confirm
+the diff scope is exactly `backend/assets/nav.js`,
+`backend/reference/glossary.html`, this `backend/NOTES.md` entry, and
+the new `backend/lessons/0153-efcore-executeupdate-limitations.html` —
+see this round's own final report for the actual command output, which
+this note describes but does not duplicate verbatim. Scratch directory
+`/tmp/.scratch-backend-153/` holds only throwaway `node` verification
+scripts with no sensitive content and sits outside `backend/`, so it has
+no effect on this round's `git status` scope.
+
+Candidates spotted but not picked this round, still worth checking fresh
+next time: SQL Server's `MERGE` statement as that engine's own upsert
+equivalent (named since Lesson 149, still not shown, now the clearest
+remaining open thread since the Limitations list is closed). HATEOAS
+(Lesson 97), checked twice already (Lessons 141, 142) and rejected both
+times on a thin-C#-angle basis, remains worth retiring as a standing
+candidate unless picked deliberately as a cold-start C# feature. Go's
+`select`-statement arbitration rules and Lesson 49's dead-letter queues
+remain deferred for the same reasons prior rounds have recorded,
+unchanged by this round since no fresh grep sweep was run on them.

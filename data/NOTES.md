@@ -14162,3 +14162,147 @@
   `data/practice/148_str_isdigit_isnumeric_isdecimal.py`, and this file).
   The scratch directory `data/.scratch148/` was deleted after
   verification, never tracked by git.
+
+- 2026-12-06 generation (Lesson 149, headless 06:00 run): idempotency
+  check passed first — confirmed no `lessons/0149-*.html` file and no
+  `n: 149` entry existed in `nav.js` before writing anything. Re-read
+  `MISSION.md` (unmodified), `RESOURCES.md`, the sole `learning-records/`
+  baseline file (still no `lesson_completed`/quiz/weak-spot signal beyond
+  routine `lesson_generated` rows, per this task's own pre-supplied note),
+  and Lesson 148's own HTML plus `practice/148_str_isdigit_isnumeric_isdecimal.py`
+  in full as the structural template. Did not trust Lesson 148's own named
+  candidate batch (`str.partition()`, `str.translate()`, `str.swapcase()`)
+  blindly — re-grepped all three fresh: all three remain genuine zero-hit
+  gaps across Lessons 1-148 (confirmed `str.partition(` hits in the
+  codebase were all `np.partition`/`np.argpartition`, Lesson 121, a
+  different function entirely; the only real `str.partition`/`translate`/
+  `swapcase` hits anywhere were this file's own prior-round prose, never
+  an actual lesson). Also fresh-scanned a broader batch
+  (`str.zfill()`/`ljust()`/`rjust()`/`center()`, `str.rsplit()`/
+  `slice_replace()`/`extractall()`/`get_dummies()`, `cut()`/`qcut()`/
+  `factorize()`/`melt()`/`wide_to_long()`/`pivot_table()`/`crosstab()`,
+  `merge_asof()`/`merge_ordered()`/`explode()`/`clip()`/`between()`/
+  `pct_change()`/`diff()`/`shift()`/`rolling()`/`expanding()`/`ewm()`) —
+  every one of those came back already covered by an existing lesson
+  (e.g. `str.center()`/padding family in Lesson 105, `extractall()` in
+  Lesson 43, `factorize()` in Lesson 68, `rolling()`/`expanding()` in
+  Lesson 13, `ewm()` in Lesson 72, `merge_asof()` in Lesson 58, `clip()`
+  in Lessons 35/102, `between()` in Lesson 36, `pct_change()` in Lesson
+  11, `shift()` in Lesson 23), confirming the named batch from Lesson
+  148's own scan was still the right place to look. Picked
+  `str.partition()` (with its mirror `str.rpartition()`) over
+  `str.translate()`/`str.swapcase()`: direct probing in this round's own
+  scratch sandbox (pandas 3.1.2, numpy 2.5.5, `uv run --with pandas`,
+  run from a repo-rooted `data/.scratch149/` directory since this
+  sandbox's `cd`/file access cannot reach `/tmp` at all, confirmed
+  directly today — even a plain `cp` into `/tmp` was blocked outright)
+  found it shares enough surface area with Lesson 76's
+  `str.split(expand=True)` to genuinely invite confusion, yet differs in
+  three confirmed, interview-sharp ways neither `translate()` nor
+  `swapcase()` offered as sharp a contrast against prior content. Trap
+  1 (confirmed directly): `str.partition(sep)` cuts at only the FIRST
+  occurrence of `sep`, leaving everything after that first cut — including
+  any later occurrences of `sep` — untouched as the third piece (e.g.
+  `"a=b=c=d"` partitions to `("a", "=", "b=c=d")`); `str.rpartition(sep)`
+  is the mirror, cutting at the LAST occurrence instead
+  (`("a=b=c", "=", "d")` for the same input) — confirmed this exactly
+  matches the official pandas API reference's own documented behavior and
+  examples, cross-checked via a direct fetch of the `Series.str.partition()`
+  docs page before citing it. Trap 2 (confirmed directly, independent):
+  `str.partition()`'s result is ALWAYS exactly 3 columns, for every row,
+  regardless of how many times `sep` appears or whether it appears at
+  all — confirmed via `.shape` returning `(3, 3)` on a 3-row Series where
+  one row has zero "=" and another has three — structurally different
+  from `str.split(sep, expand=True)` (Lesson 76), whose column count is
+  set by whichever row has the MOST pieces, confirmed returning `(3, 4)`
+  on the identical data since one row produces 4 pieces, with every
+  shorter row NaN-padded to match. Trap 3 (confirmed directly, also
+  independent): a row where `sep` is not found at all does not raise and
+  does not produce `NaN` on either `partition()` or `rpartition()` — it
+  fills the missing pieces with empty strings `""` instead, keeping the
+  full original string in the piece nearest its own cutting direction
+  (column 0 for `partition()`, column 2 for `rpartition()`); confirmed
+  `expand=False` returns a Series of fixed-length-3 tuples (not variable-
+  length lists like `str.split(expand=False)`). Added one new glossary
+  row, `str.partition() / rpartition()`, directly after Lesson 148's
+  `str.isdigit()`/`isnumeric()`/`isdecimal()` entry — one row covering
+  both methods with a single embedded `<dfn>` copy (the `partition()`
+  definition), matching this course's established pattern of one dfn
+  representing a whole covered family (same shape as Lesson 148's own
+  `str.is*()` row). A scripted tag-balance check (`Grep`/Python regex
+  counting, not hand-counted) confirmed the glossary file fully balanced
+  after the addition: `table`/`tr`/`td`/`th`/`dfn` 1/1, 231/231, 690/690,
+  3/3, 29/29, and confirmed the lesson's `str.partition(sep)` `<dfn>` tag
+  matches the glossary row's embedded copy verbatim via a direct string-
+  equality check in the same script. Note: this round's own recount
+  landed two `tr`/six `td`/two `dfn` higher than the exact baseline
+  Lesson 148's own note stated (229/684/3/27) despite this round adding
+  only one row (one `tr`, three `td`, one `dfn`) — re-verified directly
+  that only one new `str.partition() / rpartition()` row exists in the
+  file (grepped the term, got exactly 1 hit) and that the file's own
+  tag counts are internally self-consistent (every open tag has a
+  matching close), so the addition itself is correct; left investigating
+  the exact arithmetic mismatch against Lesson 148's stated baseline to a
+  future round, flagging it here rather than silently resolving it
+  without being able to run `git diff` for a before/after line count (see
+  tooling note below). Tooling note for a future round: `git diff`/
+  `git -C .../git diff` via Bash both hit a hard "requires approval"
+  block in this sandbox that did not resolve even on retry, and
+  `cd <dir> && git ...` is separately blocked as an executes-untrusted-
+  hooks risk — neither successfully ran this round, so before/after
+  structural diffs of `NOTES.md`-adjacent files had to be confirmed via
+  direct content/tag-count inspection instead, not `git diff`; `git
+  status --short` itself (no diff) is expected to still work at the very
+  end of this round per the task's own instructions. This lesson's own
+  HTML has exactly 2 `<dfn>` tags (one per method, `partition()` and
+  `rpartition()`) — confirmed via the same scripted tag-balance check
+  showing `dfn: 2/2`, alongside `html`/`head`/`body` 1/1/1, `div` 6/6,
+  `p` 18/18, `h1` 1/1, `h2` 7/7, `strong` 4/4, `button` 9/9, `script` 3/3,
+  `span` 26/26, `em` 2/2, `a` 2/2, `title` 1/1, `code` 49/49, `pre` 4/4,
+  and exactly one raw unescaped `&&` (two raw `&` characters) inside the
+  lesson's own `cd ~/learning/data && uv run ...` shell command in its
+  own `pre`/`code` block — the same established exception as every prior
+  round. Quiz word counts required several rounds of trimming/padding
+  against a scripted exact-tokenization check (not hand-counted, and
+  this round confirmed the script's tokenizer counts a standalone `--`
+  and a bare `""` each as one whole word/token, worth remembering for a
+  future round's own word-count edits) before landing on exactly
+  12/12/12 across all three questions, one `data-ok` per question
+  throughout. `node --check` confirmed `nav.js`, `gloss.js`, and
+  `quiz.js` all still parsed as valid JavaScript, both before and after
+  adding one `n: 149` entry and one `0149-str-partition-rpartition` file
+  reference to `nav.js`. The first run of the shipped (unsolved)
+  `practice/149_str_partition_rpartition.py`, run directly from its real
+  `practice/` location via `uv run --with pandas python3`, printed
+  exactly 2 ✗ with no raw traceback, as expected (this practice file has
+  no external CSV fixture dependency — both exercises build their own
+  small inline "key=value"-style Series). Building the solved copy inside
+  a scratch directory `data/.scratch149/` (created at the repo root,
+  deleted after, never tracked by git, since this sandbox's `cd`/file
+  access cannot reach `/tmp` at all, confirmed directly today) printed
+  both ✓ and "All green" on the first attempt, no further fixes needed.
+  Re-ran the real shipped file directly from its `practice/` location
+  again afterward and reproduced the identical original all-✗ result,
+  confirming the solved copy's edits never leaked back into the shipped
+  baseline. `bin/record-progress data lesson_generated --day 149 --lesson
+  0149-str-partition-rpartition.html --detail '{"by":"claude-sonnet-5"}'`
+  ran successfully via direct call from the repo root, no workaround
+  needed this round. This round's own fresh scan closed one gap
+  (`str.partition()`/`rpartition()`) and left `str.translate()` and
+  `str.swapcase()` as still-standing named candidates, confirmed genuine
+  zero-hit gaps as of today — a future round owes its own brand new
+  fresh scan with nothing pre-committed, per this course's standing
+  convention, though it may find this named batch a reasonable starting
+  point to re-confirm. No new `data/learning-records/` entry was added —
+  routine lesson, no new completion/quiz/weak-spot signal recorded since
+  the Lesson 1 baseline, per this task's own pre-supplied note. No new
+  `RESOURCES.md` line was added — the cited pandas API reference page for
+  `Series.str.partition()` (which also documents `rpartition()` on the
+  same page) is already covered by the existing "Docs: pandas User Guide
+  / official docs" grouping. `git status --short data/` is expected to
+  show only the intended `data/` files touched (`data/assets/nav.js`,
+  `data/reference/glossary.html`, new
+  `data/lessons/0149-str-partition-rpartition.html`, new
+  `data/practice/149_str_partition_rpartition.py`, and this file). The
+  scratch directory `data/.scratch149/` was deleted after verification,
+  never tracked by git.

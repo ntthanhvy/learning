@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 149 · Series.str.partition() / rpartition(): split on ONE occurrence only, always 3 columns, never NaN-padded</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">Data Wrangling · Lesson 149 · ~20 min · 6 Dec 2026</p>
+<h1>Series.str.partition() / rpartition(): split on ONE occurrence only, always 3 columns, never NaN-padded</h1>
+<p class="byline">Lesson 148's own fresh scan left <code>str.partition()</code>, <code>str.translate()</code>, and <code>str.swapcase()</code> standing as named-but-unbuilt candidates. Re-grepped all three fresh today rather than trusting that list blindly — all three are still genuine zero-hit gaps across Lessons 1-148. Picked <code>str.partition()</code> (with its mirror <code>rpartition()</code>) over the other two: direct probing in this round's own scratch sandbox found it shares surface area with Lesson 76's <code>str.split(expand=True)</code> closely enough to invite confusion, yet behaves differently in three confirmed, interview-sharp ways — the strongest contrast of the three candidates, stronger than another plain character-remapping method.</p>
+
+<h2>1 · One separator, one cut: before / sep / after, always three columns</h2>
+<p>Where <code>str.split()</code> (Lesson 76) cuts at <em>every</em> occurrence of the separator, <dfn data-en="a Series.str method, str.partition(sep), that splits each string at only the FIRST occurrence of sep, always returning exactly 3 pieces -- the text before sep, sep itself, and the text after sep -- regardless of how many more times sep appears later in the string" data-vn="giữ nguyên 'str.partition()' — tách mỗi chuỗi CHỈ TẠI lần xuất hiện ĐẦU TIÊN của sep, luôn trả về đúng 3 phần: phần trước sep, sep, và phần sau sep -- bất kể sep còn xuất hiện thêm bao nhiêu lần nữa trong chuỗi">.str.partition(sep)</dfn> cuts exactly once, at the first occurrence, and always hands back three pieces:</p>
+<pre><code>s = pd.Series([<span class="str">"key=value"</span>, <span class="str">"a=b=c=d"</span>, <span class="str">"no_equals_here"</span>])
+
+s.str.partition(<span class="str">"="</span>)
+<span class="cm">#          0  1          2
+# 0      key  =      value
+# 1        a  =      b=c=d   &lt;- confirmed: only the FIRST "=" is cut; "b=c=d" stays whole as piece 3
+# 2  no_equals_here          &lt;- confirmed: separator not found -- cols 1 and 2 become empty strings "", NOT NaN
+# dtype: object</span></code></pre>
+<p>Confirmed directly (pandas 3.1.2): row 1's remaining two <code>"="</code> characters are never touched — <code>partition()</code> stops after the first cut, unlike <code>str.split("=")</code> which would cut all three and return four pieces for that row. Confirmed directly, a row with no match at all (row 2) does not raise and does not produce <code>NaN</code> — it fills the separator and after-columns with empty strings <code>""</code>, keeping the original full string as column 0.</p>
+
+<h2>2 · rpartition(): the mirror method, cutting at the LAST occurrence instead</h2>
+<p><dfn data-en="the mirror method of str.partition() -- str.rpartition(sep) -- that cuts at the LAST occurrence of sep instead of the first, keeping everything before that final occurrence together as the first piece" data-vn="giữ nguyên 'str.rpartition()' — method soi gương của partition(), cắt tại lần xuất hiện CUỐI CÙNG của sep thay vì lần đầu, giữ nguyên toàn bộ phần trước lần cắt cuối đó làm phần 1">.str.rpartition(sep)</dfn> is the same three-piece shape, but anchored at the other end:</p>
+<pre><code>s.str.rpartition(<span class="str">"="</span>)
+<span class="cm">#        0  1      2
+# 0    key  =  value
+# 1  a=b=c  =      d   &lt;- confirmed: cuts at the LAST "=" -- "a=b=c" stays whole as piece 1 this time
+# 2         no_equals_here   &lt;- confirmed: not-found case fills piece 0 and 1 with "", keeps original in piece 2</span></code></pre>
+<p>Confirmed directly, the not-found row flips sides between the two methods: <code>partition()</code> keeps the untouched original string in column 0 (the "before" slot) with empty strings trailing after it, while <code>rpartition()</code> keeps the untouched original in column 2 (the "after" slot) with empty strings leading before it — each method's not-found fallback mirrors its own cutting direction.</p>
+
+<h2>3 · Why this is not the same trap as str.split(expand=True) — three confirmed differences</h2>
+<p>Lesson 76 already showed <code>str.split(sep, expand=True)</code> returning a DataFrame. It is tempting to assume <code>partition()</code> is just a special case of that. Confirmed directly, three real differences:</p>
+<pre><code><span class="cm"># Difference 1: partition() is ALWAYS exactly 3 columns -- never ragged, never NaN-padded</span>
+s.str.partition(<span class="str">"="</span>).shape
+<span class="cm"># (3, 3)   &lt;- confirmed: fixed at 3 columns no matter how many "=" any row contains, or zero</span>
+
+s.str.split(<span class="str">"="</span>, expand=<span class="kw">True</span>).shape
+<span class="cm"># (3, 4)   &lt;- confirmed: width is driven by the ROW WITH THE MOST pieces (row 1 has 4), shorter rows NaN-padded</span>
+
+<span class="cm"># Difference 2: expand=False shapes differ -- tuple vs list</span>
+s.str.partition(<span class="str">"="</span>, expand=<span class="kw">False</span>).iloc[<span class="num">0</span>]
+<span class="cm"># ('key', '=', 'value')   &lt;- confirmed: a Python tuple, fixed length 3</span>
+
+s.str.split(<span class="str">"="</span>, expand=<span class="kw">False</span>).iloc[<span class="num">0</span>]
+<span class="cm"># ['key', 'value']   &lt;- confirmed: a Python list, length varies row to row</span>
+
+<span class="cm"># Difference 3: not-found rows -- empty strings vs NaN-free original, no cross-row padding either way</span>
+s.str.partition(<span class="str">"="</span>).loc[<span class="num">2</span>].tolist()
+<span class="cm"># ['no_equals_here', '', '']   &lt;- confirmed: "" fillers, never NaN, and the row's OWN shape never depends on other rows</span></code></pre>
+<div class="callout">
+<p><strong>Confirmed directly, the one line to remember:</strong> <code>str.split(expand=True)</code>'s column count is a property of the WHOLE Series (the widest row decides it for every row, Lesson 76's NaN-padding trap), while <code>str.partition()</code>'s column count is a fixed constant (always 3) that never depends on any other row at all — there is no cross-row padding to check for, because there is nothing that could ever need padding. The trade-off: <code>partition()</code> only ever looks at ONE occurrence of the separator, so it is the wrong tool the moment a row's later pieces matter too.</p>
+</div>
+
+<div class="interview">
+<p><strong>Q: "You have a column like 'first_name=last_name' but some rare rows have an extra '=' inside a hyphenated surname. How do you split it into exactly two columns safely?"</strong> A strong answer, out loud: <em>"str.partition('=') is actually the safer choice here over str.split('=', n=1, expand=True) from a pure shape-guarantee standpoint, since partition() always returns exactly 3 columns no matter what — column 1 is just the literal separator itself, which I'd drop, leaving column 0 and column 2 as my two real fields. str.split(sep, n=1, expand=True) gets the same two-piece result in this case too, but that's because n=1 caps the split count — if I forgot the n=1 and a row had two '=' characters, split(expand=True) would quietly add a THIRD column and NaN-pad every other row, which partition() structurally cannot do since it never cuts more than once."</em> The signal: naming that <code>partition()</code>'s fixed 3-column shape is a structural guarantee, not a lucky coincidence, and contrasting it directly against <code>split()</code>'s row-dependent, NaN-padding shape from Lesson 76.</p>
+</div>
+
+<h2>Scope line</h2>
+<p>This lesson covers the confirmed first-occurrence-only cut of <code>str.partition()</code>, the confirmed last-occurrence-only cut of its mirror <code>str.rpartition()</code>, the confirmed fixed 3-column/3-tuple shape that never NaN-pads, and the confirmed empty-string (not <code>NaN</code>) fallback on a not-found separator. It does not cover <code>pat=</code> as a regex (neither method accepts one — both only split on a literal substring, unlike <code>str.split(regex=True)</code>), out of scope per this lesson's focus on the shape contrast against Lesson 76.</p>
+
+<h2>Try it — self-checking practice (~20 min)</h2>
+<p>Open <code>practice/149_str_partition_rpartition.py</code>, replace each <code>...</code>, and re-run until every check prints ✓:</p>
+<pre><code>cd ~/learning/data && uv run --with pandas python3 practice/149_str_partition_rpartition.py</code></pre>
+<p>Exercise 1 confirms the Section 1/2 first-vs-last cut contrast between <code>partition()</code> and <code>rpartition()</code> on a row with more than one separator. Exercise 2 confirms the Section 3 fixed-3-column shape (never NaN, never wider) versus <code>str.split(expand=True)</code>'s row-dependent, NaN-padded shape on the identical ragged data.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory — no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="Confirmed directly: str.partition() cuts only at the FIRST occurrence of the separator, leaving everything after that first cut -- including any later separators -- as the untouched third piece.">
+    <p class="stem">Confirmed directly, calling <code>.str.partition("=")</code> on the string <code>"a=b=c=d"</code> gives which three pieces?</p>
+    <button class="opt" data-ok>"a", "=", "b=c=d" -- only the very first "=" character gets cut</button>
+    <button class="opt">"a=b=c", "=", "d" -- only the very last "=" character gets cut</button>
+    <button class="opt">"a", "b", "c=d" -- the separator character itself just gets dropped entirely</button>
+  </div>
+  <div class="q" data-why="Confirmed directly: str.partition() always returns exactly 3 columns for every row, regardless of how many times the separator appears or whether it appears at all -- unlike str.split(expand=True), whose column count is set by whichever row has the MOST pieces, NaN-padding every shorter row to match.">
+    <p class="stem">Confirmed directly, how many columns does <code>.str.partition(sep)</code> return for a Series where different rows contain the separator a different number of times?</p>
+    <button class="opt" data-ok>Always exactly 3 columns for every single row, with zero exceptions anywhere</button>
+    <button class="opt">As many columns as the row with the most separator occurrences needs</button>
+    <button class="opt">Just one single column per row, the same ragged shape as split(expand=False)</button>
+  </div>
+  <div class="q" data-why="Confirmed directly: when the separator is not found anywhere in the string, str.partition() does not raise and does not produce NaN -- it fills the separator and after-columns with empty strings, keeping the full original string in the before column.">
+    <p class="stem">Confirmed directly, what happens when <code>.str.partition(sep)</code> is called on a string that does not contain <code>sep</code> anywhere?</p>
+    <button class="opt" data-ok>No error -- string stays in column 0, cols 1-2 become ""</button>
+    <button class="opt">Raises a plain ValueError, since partition() requires every row contain sep once</button>
+    <button class="opt">Columns 1 and 2 become NaN, the exact fallback str.split(expand=True) uses here</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> the official pandas <a href="https://pandas.pydata.org/docs/reference/api/pandas.Series.str.partition.html">Series.str.partition()</a> API reference (per <code>RESOURCES.md</code>'s "Docs: pandas User Guide / official docs" grouping, ~5 min) — its own documented examples show the identical not-found empty-string fallback and <code>rpartition()</code> contrast confirmed directly in this lesson's own scratch sandbox (pandas 3.1.2).</p>
+
+<p class="next">All glossed terms are collected in the <a href="../reference/glossary.html">glossary</a> — <code>str.partition()</code>/<code>rpartition()</code> is new today, added right after Lesson 148's <code>str.isdigit()</code>/<code>isnumeric()</code>/<code>isdecimal()</code> entry.<br>
+<strong>Next lesson:</strong> <code>str.translate()</code> and <code>str.swapcase()</code> remain standing named candidates from this round's own fresh scan, confirmed genuine zero-hit gaps as of today — not promoted yet, left for tomorrow's own fresh scan to confirm or replace rather than being pre-committed.<br><br>
+💬 Anything unclear — the first-vs-last cut, the fixed 3-column shape, or the practice file? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

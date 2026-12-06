@@ -264,6 +264,8 @@
       file: "lessons/0127-review-retrieval-day-25.html" },
     { n: 128, date: "2026-12-05", title: "platform: what OS and Python are actually running",
       file: "lessons/0128-platform-module.html" },
+    { n: 129, date: "2026-12-06", title: "tarfile: reading and writing .tar archives",
+      file: "lessons/0129-tarfile-tar-archives.html" },
   ];
 
   const REFS = [

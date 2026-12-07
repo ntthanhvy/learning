@@ -10,6 +10,7 @@
     // Open-ended and sequential (see PLAN.md). Register each lesson on the day
     // it's generated; the cadence is Mon/Wed/Fri per /cadence.json. Shape:
     // { n: 1, date: "2026-12-07", title: "…", file: "lessons/0001-….html" },
+    { n: 1, date: "2026-12-07", title: "The 45-minute framework", file: "lessons/0001-the-design-interview-framework.html" },
   ];
 
   const REFS = [

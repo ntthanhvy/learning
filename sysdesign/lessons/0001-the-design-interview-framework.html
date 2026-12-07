@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 1 · The 45-minute framework</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">System Design · Lesson 1 · ~30–40 min · 7 Dec 2026</p>
+<h1>The 45-minute framework: six steps, in order, every time</h1>
+<p class="byline">Lesson 1 of the new main track. Every other skill in this course — replication, partitioning, consensus, capacity math — only matters once you can reach for it at the right moment inside a timed conversation. Today isn't about any of those yet. It's about the shape of the conversation itself: the six steps that turn "design a system that does X" into something you can actually defend in 45 minutes, without freezing or wandering.</p>
+
+<div class="callout"><strong>Why this is Lesson 1:</strong> every later design exercise (URL shortener, rate limiter, news feed, chat, food-delivery tracking) and every mock interview reuses this exact skeleton. Get the shape right once, now, on a toy problem with no scary distributed-systems theory attached, and every later lesson just fills in one step at a time with harder material.</p></div>
+
+<h2>1 · The six steps</h2>
+<p>A <dfn data-en="a structured 30-60 minute conversation where a candidate designs a system out loud, usually for a senior backend or infrastructure role — evaluated on process, not on producing a 'correct' answer" data-vn="giữ nguyên &quot;system design interview&quot; — buổi phỏng vấn thiết kế hệ thống, nói to suy nghĩ">system design interview</dfn> has no single correct answer, which is exactly why it rewards a fixed process over improvisation. The six steps, always in this order:</p>
+<pre><code>1. Requirements   — what must it do, how well must it do it?
+2. Estimates      — turn scale into numbers (QPS, storage, bandwidth)
+3. API            — the contract: endpoints, requests, responses
+4. Data model     — the tables/entities and how they relate
+5. High-level design — boxes and arrows: client → … → storage
+6. Deep dive      — pick ONE box, go deep, name the trade-offs
+</code></pre>
+<p>Steps 1-5 are fast and roughly equal in weight. Step 6 is where the interview is actually won or lost — it's where you show judgment instead of just vocabulary.</p>
+
+<h2>2 · Step 1: requirements, split in two</h2>
+<p>Every requirement is one of two kinds, and mixing them up is the single most common early mistake:</p>
+<ul>
+<li>A <dfn data-en="a specific capability the system must provide — a verb a user or caller can perform, e.g. 'create a short link', 'send a message'" data-vn="giữ nguyên &quot;functional requirement&quot; — yêu cầu hệ thống phải LÀM được gì">functional requirement</dfn> is a verb: "users can post a paste", "a link redirects to its target".</li>
+<li>A <dfn data-en="a quality the system must have while doing its job — how fast, how available, how durable, how consistent — not what it does but how well" data-vn="giữ nguyên &quot;non-functional requirement&quot; — yêu cầu về CHẤT LƯỢNG, không phải tính năng">non-functional requirement</dfn> is an adjective: "reads must return in under 100ms", "writes must survive a server crash".</li>
+</ul>
+<p>Say both kinds out loud, explicitly, before anything else — and cut scope on purpose. "I'll assume no custom expiry dates and no user accounts, since the prompt didn't ask for them" is a strong opening line, not a weakness: it shows you control scope instead of scope controlling you.</p>
+
+<h2>3 · Steps 2-6, one line each</h2>
+<p>The rest of the framework, briefly — each gets its own deeper lesson later in the spine:</p>
+<ul>
+<li><strong>Estimates</strong> (Lesson 2): turn "100M users" into requests/second, bytes/day, bytes/year. Rough numbers, out loud, in under 5 minutes.</li>
+<li><strong>API</strong>: the handful of endpoints a client calls — method, path, request body, response body. This is <code>backend/</code>'s REST-contract lesson, just applied before the data model exists yet.</li>
+<li><strong>Data model</strong>: the entities and their relationships. Same schema-design judgment as <code>backend/</code>, scaled to "what needs to survive a partition" instead of "what needs a foreign key".</li>
+<li><strong>High-level design</strong>: a box diagram — client, load balancer, stateless service tier, cache, database — with arrows showing request flow. No implementation detail yet.</li>
+<li><strong><dfn data-en="in the design-interview framework, the final step: picking one component from the high-level design and reasoning about it in detail — its failure modes, its alternatives, and what each costs" data-vn="giữ nguyên &quot;deep dive&quot; — bước đào sâu vào MỘT phần của thiết kế">Deep dive</dfn></strong>: the interviewer usually points at one box ("what happens when the cache is cold?", "how do you generate the ID?"). This is where the <dfn data-en="a decision where gaining one desirable property costs another — there is no option that is best on every axis, only options that are best for a given set of priorities" data-vn="giữ nguyên &quot;trade-off&quot; — đánh đổi, được mặt này mất mặt kia">trade-off</dfn> conversation lives, and where every theory lesson from here on (replication, partitioning, consistency) will eventually plug in.</li>
+</ul>
+
+<h2>4 · Where you've already met this</h2>
+<p>None of this is new — only the order is new. You already walked through a smaller version of steps 3-5 when you built <a href="../go/index.html">linkshort</a>: it has an API (<code>POST /links</code>, <code>GET /{code}</code>), a data model (one table mapping codes to URLs), and a high-level design (even if it was just "API server talks to Postgres"). <code>backend/</code>'s 153 lessons are steps 3 and 4 in depth — REST contracts, schema design, idempotency keys — for a single service. <code>dataeng/</code>'s pipeline map lesson (Day 1) is the same "draw the boxes before you build" instinct applied to a data pipeline instead of a request path. This course's job is to add steps 1, 2 and 6 as explicit, timed habits, and to make step 5's boxes span multiple machines instead of one.</p>
+
+<h2>5 · Trade-off: how the 45 minutes actually splits</h2>
+<p>The most common way to fail this interview isn't picking a bad design — it's bad time management. A rough budget, and what each mistake costs:</p>
+<div class="cmp-wrap">
+<table class="cmp">
+<thead><tr><th>Step</th><th>Time budget</th><th>Cost of rushing it</th><th>Cost of over-investing</th></tr></thead>
+<tbody>
+<tr><th>1 · Requirements</th><td>~5 min</td><td>design the wrong system; everything after is wasted</td><td>reads as indecisive; interviewer starts prompting you</td></tr>
+<tr><th>2 · Estimates</th><td>~5 min</td><td>numbers you can't defend later ("why a cache at all?")</td><td>precision nobody asked for; this isn't a math exam</td></tr>
+<tr><th>3-4 · API &amp; data model</th><td>~10 min</td><td>no shared vocabulary for step 5's diagram</td><td>bikeshedding field names instead of structure</td></tr>
+<tr><th>5 · High-level design</th><td>~10 min</td><td>no shape to deep-dive into at step 6</td><td>drawing every box in detail, leaving no time for step 6</td></tr>
+<tr><th>6 · Deep dive</th><td>~15 min</td><td>the step that's actually scored the hardest, skipped</td><td>(rarely possible — this step can absorb all remaining time)</td></tr>
+</tbody>
+</table>
+</div>
+<p>Notice the shape: step 6 gets the largest and least-fixed budget on purpose. Everything before it exists to buy you a well-defined box to deep-dive into.</p>
+
+<h2>6 · Design exercise: apply the framework to a toy prompt</h2>
+<p>Prompt: <strong>"Design a pastebin — a user pastes text and gets back a shareable link; anyone with the link can view the text for 30 days."</strong> Assume: 10 writes/second, 1,000 reads/second, average paste size 10 KB. Spend 10-15 minutes walking through all six steps yourself — out loud if you can — before opening the model answer. The goal isn't a perfect design; it's using the framework without having to think about the framework.</p>
+<details>
+<summary>Model answer</summary>
+<p><strong>1. Requirements.</strong> Functional: paste text → get a link; open a link → read the text; a paste disappears after 30 days. Non-functional: read-heavy (100:1 read:write) so reads matter more than writes; low read latency; durable for the 30-day window; availability matters but this isn't a payments system, so "mostly up" beats "never down at any cost". Out of scope by assumption: no accounts, no editing, no custom expiry.</p>
+<p><strong>2. Estimates.</strong> 10 writes/s × 10 KB = 100 KB/s written ≈ 8.6 GB/day, so a 30-day retention window holds roughly 260 GB of live pastes before old ones start expiring out. 1,000 reads/s at 10 KB each is 10 MB/s of read bandwidth — small enough that a single cache tier comfortably absorbs it.</p>
+<p><strong>3. API.</strong> <code>POST /pastes</code> body <code>{text}</code> → <code>{id, url}</code>. <code>GET /pastes/{id}</code> → <code>{text, created_at}</code> or 404 once expired.</p>
+<p><strong>4. Data model.</strong> One table: <code>pastes(id PK, content, created_at, expires_at)</code>. <code>id</code> is a short random or counter-based code, exactly like linkshort's code column — index on <code>expires_at</code> so a background job can delete expired rows cheaply.</p>
+<p><strong>5. High-level design.</strong> Client → load balancer → stateless API tier (any instance can serve any request, so it scales horizontally) → cache (read-heavy, so cache-aside in front of the store pays off immediately) → Postgres (or any blob/object store) for <code>content</code>. A scheduled job deletes rows past <code>expires_at</code>.</p>
+<p><strong>6. Deep dive — two real trade-offs an interviewer would push on:</strong></p>
+<ul>
+<li><strong>ID generation:</strong> a random base62 string (like linkshort) needs a uniqueness check on write but no shared coordination between API instances; an auto-incrementing counter is collision-free but needs a single source of truth (one DB sequence, or a reserved-block scheme) that becomes a bottleneck or coordination point as write volume grows. At 10 writes/s, either works — the interesting answer names the crossover point where it stops being either.</li>
+<li><strong>Where <code>content</code> lives:</strong> a relational row is simplest and is fine at 260 GB, but a very large average paste size would push this toward object storage (S3-shaped) with only a pointer in Postgres — the same "metadata in the DB, blob in object storage" split <code>backend/</code> uses for file uploads.</li>
+</ul>
+</details>
+
+<h2>Check yourself</h2>
+<p>Answer from memory — no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="The six steps are requirements, estimates, API, data model, high-level design, then deep dive — always in that order, because each step's output feeds the next (you can't design an API before you know what it must do, or deep-dive before there's a high-level design to point at).">
+    <p class="stem">What is the correct order of the six-step framework?</p>
+    <button class="opt" data-ok>Requirements, estimates, API, data model, design, deep dive</button>
+    <button class="opt">Design, deep dive, requirements, estimates, API, data model</button>
+    <button class="opt">API, data model, requirements, estimates, design, deep dive</button>
+  </div>
+  <div class="q" data-why="Functional requirements describe what the system does (verbs: post a paste, read a link). Non-functional requirements describe how well it does it (latency, durability, availability) — an adjective on top of the verb, not a new verb.">
+    <p class="stem">Which pair correctly separates the two kinds of requirement?</p>
+    <button class="opt" data-ok>Functional = what it does; non-functional = how well</button>
+    <button class="opt">Functional = how fast; non-functional = what it costs</button>
+    <button class="opt">Functional = the database; non-functional = the API layer</button>
+  </div>
+  <div class="q" data-why="The trade-off table budgets the deep dive at roughly a third of the interview (about 15 of 45 minutes) and flags it as the step most commonly scored hardest — and the one most often skipped when earlier steps overrun.">
+    <p class="stem">Per the time-budget table, which step gets the largest share of the 45 minutes?</p>
+    <button class="opt" data-ok>Step 6, the deep dive into one component</button>
+    <button class="opt">Step 2, turning rough scale into early estimates</button>
+    <button class="opt">Step 4, designing the system's full data model</button>
+  </div>
+  <div class="q" data-why="Stating assumptions and cutting scope on purpose ('no accounts, no custom expiry') is explicitly called out as a strength: it shows the candidate controls scope deliberately, rather than drifting through an interview with no stated boundaries.">
+    <p class="stem">Why is stating an assumption out loud ("I'll skip custom expiry") a strong move?</p>
+    <button class="opt" data-ok>It shows deliberate scope control, not a gap</button>
+    <button class="opt">It shows the design has no real limitations</button>
+    <button class="opt">It avoids the need for any data model</button>
+  </div>
+  <div class="q" data-why="In the pastebin model answer, 10 writes/s of 10 KB pastes is 100 KB/s, which over 30 days of retention lands at roughly 260 GB of live data — the step-2 estimate that later justifies putting a cache in front of a store that size.">
+    <p class="stem">In the pastebin exercise, roughly how much live data does the 30-day retention window hold?</p>
+    <button class="opt" data-ok>About 260 GB</button>
+    <button class="opt">About 26 GB</button>
+    <button class="opt">About 2.6 TB</button>
+  </div>
+</div>
+
+<div class="interview">
+<p><strong>Say it out loud (2 minutes): "Walk me through how you'd spend the first two minutes of a system design interview."</strong> Key points to hit, before opening the model answer below: restate the prompt in your own words; ask 2-3 clarifying questions that split functional from non-functional (scale, consistency needs, who the users are); state at least one explicit scope cut; name the six steps as your plan out loud so the interviewer knows where you're headed. The signal an interviewer is watching for: do you ask before you design, or do you start drawing boxes immediately?</p>
+<details>
+<summary>Model answer</summary>
+<p><em>"Before I design anything, let me make sure I'm solving the right problem. [Restate the prompt.] A few questions: roughly what scale are we at — thousands or millions of users? Does this need strong consistency, or is eventual fine for most of it? Is there an existing system this plugs into? ... Okay — given that, I'll assume [state one concrete scope cut] for now and flag it if it turns out to matter. My plan: I'll nail down requirements, do a quick capacity estimate, sketch the API and data model, draw the high-level design, then we can go deep wherever you'd like."</em> The tell that someone skipped this step: they start naming tables or drawing boxes inside the first thirty seconds.</p>
+</details>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> Alex Xu's <em>System Design Interview, Vol. 1</em> (cited in RESOURCES.md), Chapter 1, lays out this same framework and is the direct source for today's step list — it's worth reading in full before Lesson 5's first real exercise.</p>
+
+<p class="next">All glossed terms are collected in the <a href="../reference/glossary.html">glossary</a> — every term on this page is new today, since this is Lesson 1.<br>
+<strong>Next lesson (Wed 9 Dec):</strong> back-of-the-envelope estimation — turning "100M users" into QPS, storage and bandwidth numbers in under 5 minutes, using the latency-numbers table.<br><br>
+💬 Anything unclear — the framework's order, the time budget, or the pastebin exercise? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 # Daily lesson generation (headless)
 
-You are the teacher for the /teach-style course workspaces under `~/learning`. This is an automated 06:00 run: generate today's lesson for each active course that doesn't have one yet. You start with zero conversation context — everything you need is in the workspace files.
+You are the teacher for the /teach-style course workspaces under `~/learning`. This is an automated 06:00 run: generate today's lesson for each active course that is **due today per `cadence.json`** and doesn't have one yet. You start with zero conversation context — everything you need is in the workspace files.
 
 ## Courses
 
@@ -14,7 +14,18 @@ You are the teacher for the /teach-style course workspaces under `~/learning`. T
 6. **`dataeng/`** — dbt, Kafka & Airflow, built as a portfolio pipeline in the learner's own public repo (`food-delivery-pipeline`, outside this workspace). **Phase 1 (Days 1–7, 2026-09-15 → 2026-09-21) is date-locked** to the filenames pre-assigned in `dataeng/PLAN.md`: use them exactly and never generate ahead of the date. Before 2026-09-15, skip this course ("not started"). From 2026-09-22 it becomes open-ended and sequential from `0008-…` along PLAN.md's Phase 2 spine, with the same idempotency rule as backend/data. There is no `practice/` directory: each lesson ends with a build step in the learner's repo plus a Verify command with expected output. Verify dbt snippets with `uv run --with "dbt-postgres==1.11.0" dbt parse --profiles-dir .` in a scratch dir (no DB needed; grep the output for `Error`, since the exit code is unreliable through a pipe) and Python files with `uv run python3 -m py_compile`, per `dataeng/NOTES.md`.
    - **Hard scope rule:** no pandas (that's `data/`), don't teach Python language features (that's `python/`), don't re-derive API/idempotency concepts (that's `backend/`). Use all three as one-line bridges only. dbt goes deep; Kafka and Airflow stay at the working level the portfolio needs.
 
-## Procedure, per course
+7. **`sysdesign/`** — System Design & Distributed Systems, the **main track since 2026-12-07**. One lesson (~30–40 min) on Mon/Wed/Fri per `cadence.json`, open-ended and sequential from `0001-…` along `sysdesign/PLAN.md`'s spine. Same idempotency rule as backend/data. No practice code to verify: each lesson is a concept plus a design exercise with a hidden model answer, per `sysdesign/NOTES.md`.
+   - **Hard scope rule:** this course owns distributed systems and system design. Don't re-teach what `backend/` (single-service API/schema design, idempotency keys, outbox, caching headers) or `dataeng/` (Kafka/dbt/Airflow mechanics) already taught: bridge to them in one line and build on top.
+
+## Cadence (step 0a, before anything else)
+
+Read `cadence.json`. A course is **due today** when:
+- it has `every_days`: today ≥ `last_generated` + `every_days`;
+- it has `weekdays` (sysdesign): `last_generated` is not today, **and** either today's weekday is in the list or today ≥ `last_generated` + `catch_up_after_days` (so a missed run catches up). `last_generated: null` means it is due on the first listed weekday.
+
+The per-day wording in the course list above predates this file; where they disagree, `cadence.json` wins. Courses that are not due are skipped without reading any other file, and reported as `skipped (not due, next YYYY-MM-DD)`. For rust, "a lesson" means its quiz+kata. After shipping a course's lesson, set its `last_generated` in `cadence.json` to today; change nothing else in that file.
+
+## Procedure, per due course
 
 0. **Read progress from the DB first** (once, covers all courses): `psql "$LEARNING_DB_URL" -c "SELECT course, kind, day, lesson, detail, recorded_at FROM course_progress ORDER BY id DESC LIMIT 20;"`. Recorded quiz scores, kata outcomes, and completion gaps MUST shape today's lesson: recall questions target recorded weak spots; if yesterday's lesson has no `lesson_completed` row, open gentler and reference the unfinished practice. If the DB is unreachable, fall back to learning-records alone and say so in the summary.
 1. Run `date` to get today's date. Read the course's `MISSION.md`, `NOTES.md`, `PLAN.md` (if present), all of `learning-records/`, and `assets/nav.js`.
@@ -32,4 +43,4 @@ You are the teacher for the /teach-style course workspaces under `~/learning`. T
 
 - Never modify `MISSION.md`. Don't delete or rewrite existing lessons, records, or reference sheets — only add (glossary/nav additions are appends/registrations, not rewrites).
 - Do not unlock or pre-generate future lessons (the Go course date-locks; respect it).
-- Finish with a one-line summary per course, EXACTLY this shape in plain text (no backticks, no bold, no bullet list — automation greps this line): `go: generated 000N-… | rust: skipped (exists) | backend: … | data: … | python: … | dataeng: …`.
+- Finish with a one-line summary per course, EXACTLY this shape in plain text (no backticks, no bold, no bullet list — automation greps this line): `go: generated 000N-… | rust: skipped (exists) | backend: … | data: … | python: … | dataeng: … | sysdesign: …`.

@@ -1,8 +1,20 @@
 // Course registry for the landing page (/index.html).
 // ADD NEW COURSES HERE — one entry renders one card; nothing else to touch.
 // Fields: id (accent color key; also names the icon, assets/icons/<id>.svg), title, desc, start/end (ISO, end omitted =
-// open-ended), links [{label, href}] — first link is the primary button.
+// open-ended), cadence (optional status-line override), links [{label, href}] — first link is the primary button.
 window.COURSES = [
+  {
+    id: "sysdesign",
+    accent: "#0f6b6b",
+    title: "System Design & Distributed Systems",
+    desc: "The main track: replication, partitioning, consistency, consensus and failure across machines, plus the 45-minute design interview. A lesson every Mon/Wed/Fri: two concepts, then a design exercise with a hidden model answer.",
+    start: "2026-12-07",
+    cadence: "main track · new lesson every Mon / Wed / Fri",
+    links: [
+      { label: "Open course", href: "sysdesign/index.html" },
+      { label: "Glossary", href: "sysdesign/reference/glossary.html" },
+    ],
+  },
   {
     id: "go",
     accent: "#00728f",
@@ -25,6 +37,7 @@ window.COURSES = [
     end: "2026-07-14",
     days: 7,
     after: { label: "Daily practice continues", href: "rust/daily.html" },
+    cadence: "one new quiz + kata every two weeks",
     links: [
       { label: "Open course", href: "rust/index.html" },
       { label: "Daily practice", href: "rust/daily.html" },
@@ -37,6 +50,7 @@ window.COURSES = [
     title: "Backend Foundations",
     desc: "The backend mindset for a frontend-heavy dev: schema design, API contracts, runtime reasoning, auth — one ~20-minute concept lesson every morning, open-ended.",
     start: "2026-07-07",
+    cadence: "one new lesson every two weeks",
     links: [
       { label: "Open course", href: "backend/index.html" },
       { label: "Glossary", href: "backend/reference/glossary.html" },
@@ -65,6 +79,7 @@ window.COURSES = [
     end: "2026-08-04",
     days: 7,
     after: { label: "Open-ended main track continues", href: "python/index.html" },
+    cadence: "one new lesson every two weeks",
     links: [
       { label: "Open course", href: "python/index.html" },
       { label: "Glossary", href: "python/reference/glossary.html" },
@@ -79,6 +94,7 @@ window.COURSES = [
     end: "2026-09-21",
     days: 7,
     after: { label: "Open-ended track continues", href: "dataeng/index.html" },
+    cadence: "one new lesson every two weeks",
     links: [
       { label: "Open course", href: "dataeng/index.html" },
       { label: "Glossary", href: "dataeng/reference/glossary.html" },
@@ -90,6 +106,7 @@ window.COURSES = [
     title: "Data Wrangling",
     desc: "pandas + NumPy for ETL/ELT interviews: tables-not-loops thinking, cleaning, groupby, joins, reshaping — taught through SQL you already know. Light daily lessons now, main track after the intensives.",
     start: "2026-07-09",
+    cadence: "one new lesson every two weeks",
     links: [
       { label: "Open course", href: "data/index.html" },
       { label: "Glossary", href: "data/reference/glossary.html" },
@@ -111,6 +128,7 @@ window.COURSES = [
 
   const status = (c) => {
     if (today < c.start) return `starts ${fmt(c.start)}`;
+    if (c.cadence) return c.cadence;
     if (!c.end) return `open-ended · lesson ${dayNumber(c.start)} arrives each morning`;
     if (today > c.end) return c.after ? c.after.label.toLowerCase() : "completed";
     return `Day ${dayNumber(c.start)} of ${c.days} · today's lesson is open`;

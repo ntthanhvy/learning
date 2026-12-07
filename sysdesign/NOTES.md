@@ -82,3 +82,6 @@ See `learning-records/0001-baseline-strong-single-service-new-distributed.md`.
   'sysdesign'))` or equivalent) before any `record-progress`/quiz-sync call for
   this course can succeed. Until fixed, step 0's DB read for this course will
   show no rows and lesson generation should fall back to learning-records only.
+- 2026-12-07 (fixed): `course_progress_course_check` now includes `sysdesign`,
+  and Lesson 1's `lesson_generated` row was backfilled. `record-progress` and
+  quiz sync work for this course from here on.

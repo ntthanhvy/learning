@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 2 · Back-of-the-envelope estimation</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">System Design · Lesson 2 · ~30–40 min · 9 Dec 2026</p>
+<h1>Back-of-the-envelope estimation: turning "100M users" into numbers you can defend</h1>
+<p class="byline">Lesson 1 named six steps and said step 2 gets about 5 minutes. Today is all of step 2: the mental-math habit that turns a vague scale ("millions of users") into QPS, storage and bandwidth numbers fast enough to still have 40 minutes left for the rest of the interview.</p>
+
+<div class="callout"><strong>Why this matters beyond the interview:</strong> every later lesson's trade-offs are numeric. "Do you need a cache?" depends on read QPS. "Do you need to partition?" depends on storage and write QPS. Get sloppy here and every later trade-off conversation has nothing to stand on.</div>
+
+<h2>Recall: Lesson 1</h2>
+<p>Quick, before moving on — no scrolling back.</p>
+<div class="quiz">
+  <div class="q" data-why="The six steps are requirements, estimates, API, data model, high-level design, then deep dive. Estimates is step 2, directly after requirements — you need to know what the system must do before you can size it.">
+    <p class="stem">After requirements, which step comes next in the six-step framework?</p>
+    <button class="opt" data-ok>Estimates, the capacity math</button>
+    <button class="opt">API, the request contract</button>
+    <button class="opt">Data model, the schema</button>
+  </div>
+  <div class="q" data-why="Non-functional requirements describe a quality of the system (how fast, how durable, how available) rather than a capability. Latency is a quality, so it's non-functional.">
+    <p class="stem">A requirement stating "reads must return under 100ms" is which kind?</p>
+    <button class="opt" data-ok>Non-functional requirement</button>
+    <button class="opt">Functional requirement</button>
+    <button class="opt">API requirement</button>
+  </div>
+  <div class="q" data-why="The time-budget table in Lesson 1 gives the deep dive the largest, least-fixed share of the 45 minutes, and calls it the step most often scored hardest — and most often skipped when earlier steps run long.">
+    <p class="stem">Per Lesson 1, which step is most often where the interview is won or lost?</p>
+    <button class="opt" data-ok>Step 6, the deep dive</button>
+    <button class="opt">Step 1, the requirements step</button>
+    <button class="opt">Step 3, the API design</button>
+  </div>
+</div>
+
+<h2>1 · The funnel: scale in, numbers out</h2>
+<p><dfn data-en="a fast, rough calculation done with round numbers to sanity-check a design's scale, without needing exact data — the goal is the right order of magnitude, not the right digit" data-vn="giữ nguyên &quot;back-of-the-envelope estimation&quot; — tính nhanh bằng số tròn để ước lượng quy mô, không cần chính xác đến từng chữ số">Back-of-the-envelope estimation</dfn> always runs the same funnel, whatever the system. It starts from <dfn data-en="daily active users — the count of distinct users who do at least one action in a 24-hour window; the usual starting number for a capacity estimate" data-vn="giữ nguyên &quot;DAU&quot; — số người dùng hoạt động trong một ngày, con số khởi điểm để tính quy mô hệ thống">DAU</dfn> (daily active users) and ends at <dfn data-en="queries per second — the rate of requests a system receives or must serve; the unit estimates ultimately convert into" data-vn="giữ nguyên &quot;QPS&quot; — số truy vấn mỗi giây, đơn vị cuối cùng mà mọi ước lượng quy đổi ra">QPS</dfn> and bytes:</p>
+<pre><code>DAU  (daily active users)
+  │  × actions/user/day
+  ▼
+Requests/day ───────────────────┐
+  │  ÷ 86,400 s/day              │  × avg payload size (bytes)
+  ▼                              ▼
+Avg QPS                       Bytes/day → storage (×retention) & bandwidth
+  │  × peak factor (2-3×)
+  ▼
+Peak QPS  →  sizes the service tier, cache, DB connections
+</code></pre>
+<p>Two shortcuts make this fast enough to do out loud: round every number to the nearest <dfn data-en="a power-of-ten scale (10, 100, 1,000, …) used to compare quantities roughly — being right about the order of magnitude matters far more in an estimate than being right about the exact digit" data-vn="giữ nguyên &quot;order of magnitude&quot; — bậc độ lớn theo lũy thừa 10, dùng để so sánh áng chừng; đúng bậc quan trọng hơn đúng từng số">order of magnitude</dfn> (a day is "~100,000 seconds", not 86,400), and always compute both the average and the peak — a <dfn data-en="the multiplier (typically 2-3x) applied to average QPS to approximate traffic at its busiest moment — systems must be sized for peak, not average, because that is when they fail" data-vn="giữ nguyên &quot;peak factor&quot; — hệ số nhân (thường 2-3 lần) từ QPS trung bình ra QPS lúc cao điểm, vì hệ thống sập ở lúc cao điểm chứ không phải lúc trung bình">peak factor</dfn> of 2-3× average is a reasonable default absent better data, and systems fail at peak, not average.</p>
+
+<h2>2 · The latency numbers that make trade-offs obvious</h2>
+<p>The second tool is a memorized sense of relative latency — not exact nanoseconds, just which operations are "free" and which are "expensive by orders of magnitude":</p>
+<div class="cmp-wrap">
+<table class="cmp">
+<thead><tr><th>Operation</th><th>Order of magnitude</th><th>What it tells you</th></tr></thead>
+<tbody>
+<tr><th>L1/L2 cache, register</th><td>~1-10 ns</td><td>free; never worry about this in an interview</td></tr>
+<tr><th>Main memory access</th><td>~100 ns</td><td>still free at human timescale</td></tr>
+<tr><th>Same-datacenter round trip</th><td>~0.5 ms</td><td>~10,000× memory — every extra hop in a diagram costs real latency</td></tr>
+<tr><th>SSD random read</th><td>~0.1-1 ms</td><td>memory beats disk by ~1,000-10,000× — the entire case for caching</td></tr>
+<tr><th>Spinning disk seek</th><td>~10 ms</td><td>why nothing latency-sensitive is designed around spinning disks today</td></tr>
+<tr><th>Cross-region round trip</th><td>~50-150 ms</td><td>multi-region latency is human-perceptible, not microscopic</td></tr>
+</tbody>
+</table>
+</div>
+<p>These numbers justify step 6 trade-offs before you even reach step 6: "add a cache" is really "trade a ~0.5ms database round trip for a ~0.1ms memory lookup, 1,000-10,000× faster" — a claim you can now back with a number instead of a hunch.</p>
+
+<h2>3 · Where you've already met this</h2>
+<p>You've done informal versions of this funnel already: sizing a Postgres instance for <a href="../go/index.html">linkshort</a> meant guessing at rows and bytes before provisioning disk, and the food-delivery pipeline's "what breaks at 100×" lesson (<code>dataeng/</code>) is the same funnel applied to event throughput instead of request throughput. The work .NET stack's capacity-planning conversations ("how many instances do we need for Black Friday?") are this exact peak-factor calculation, just not named as such.</p>
+
+<h2>4 · Trade-off: which shortcut to reach for</h2>
+<div class="cmp-wrap">
+<table class="cmp">
+<thead><tr><th>Technique</th><th>When to reach for it</th><th>What it costs</th></tr></thead>
+<tbody>
+<tr><th>Round to nearest power of ten</th><td>fast first pass, under time pressure</td><td>can be off by 2-3×; say "roughly" out loud</td></tr>
+<tr><th>Average QPS from daily totals</th><td>cheap capacity floor, early estimate</td><td>hides spikes; systems fail at peak, not average</td></tr>
+<tr><th>Peak QPS (average × 2-3×)</th><td>sizing the service tier, cache, DB pool</td><td>the factor itself is a guess; wrong guess mis-sizes everything downstream</td></tr>
+<tr><th>Memorized latency orders of magnitude</th><td>instant memory-vs-disk-vs-network judgment calls</td><td>no real precision; the numbers drift across hardware generations</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2>5 · Design exercise: size linkshort at 50M DAU</h2>
+<p>Prompt: <strong>linkshort has 50M daily active users. 10% of DAU create one new short link per day; every DAU clicks an average of 3 existing links per day. A stored link record (code, URL, metadata) averages 500 bytes. A redirect response averages 300 bytes. Links are kept forever (no expiry). Use a peak factor of 3×.</strong> Work out average and peak QPS for writes and reads, storage growth over 5 years, and read bandwidth, before opening the model answer.</p>
+<details>
+<summary>Model answer</summary>
+<p><strong>Writes.</strong> 50M × 10% = 5,000,000 writes/day. Avg QPS = 5,000,000 ÷ 86,400 ≈ 58 writes/s. Peak QPS ≈ 58 × 3 ≈ 174 writes/s.</p>
+<p><strong>Reads.</strong> 50M × 3 = 150,000,000 reads/day. Avg QPS ≈ 150,000,000 ÷ 86,400 ≈ 1,700 reads/s. Peak QPS ≈ 1,700 × 3 ≈ 5,200 reads/s.</p>
+<p><strong>Storage.</strong> 5,000,000 writes/day × 500 bytes ≈ 2.5 GB/day. Over 5 years (≈1,825 days): 2.5 GB × 1,825 ≈ 4.5 TB.</p>
+<p><strong>Bandwidth (reads).</strong> 150,000,000 × 300 bytes/day ≈ 45 GB/day ≈ 520 KB/s average, ≈ 1.5 MB/s at peak.</p>
+<p><strong>So what?</strong> Peak QPS (~5,200 reads/s, ~174 writes/s) is well inside what a single modern service instance plus a cache handles; 4.5 TB over 5 years fits comfortably on one large disk, though it's the kind of number that eventually makes partitioning (Lesson 8) worth discussing, not urgent today. The standout number is bandwidth: under 2 MB/s even at peak, because a redirect's response body is tiny — this system's bottleneck is request <em>rate</em>, not data <em>volume</em>, which is exactly why caching the hot codes (not the bytes) is the lever that matters here.</p>
+</details>
+
+<h2>Check yourself</h2>
+<p>Answer from memory — no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="Rounding 86,400 seconds/day to 100,000 for quick mental math is a textbook order-of-magnitude shortcut: wrong by about 16%, but fast enough to do out loud, and the error is small next to the uncertainty in the other inputs.">
+    <p class="stem">Rounding a day to "100,000 seconds" instead of 86,400 is an example of which technique?</p>
+    <button class="opt" data-ok>Order of magnitude</button>
+    <button class="opt">Peak traffic factor</button>
+    <button class="opt">Average QPS calculation</button>
+  </div>
+  <div class="q" data-why="Average QPS is a smooth daily rate; it says nothing about the busiest five minutes of the day. Systems fall over at peak load, so sizing only for the average under-provisions exactly when it matters.">
+    <p class="stem">Why compute peak QPS in addition to average QPS?</p>
+    <button class="opt" data-ok>Average hides traffic spikes</button>
+    <button class="opt">Average numbers look unprofessional</button>
+    <button class="opt">Peak numbers need rounding</button>
+  </div>
+  <div class="q" data-why="Main memory access is roughly 100 ns; a spinning disk seek is roughly 10 ms, which is 10,000,000 ns. That ratio is about 100,000×, the order-of-magnitude gap that makes caching worth having.">
+    <p class="stem">Memory access beats a disk seek by roughly which order of magnitude?</p>
+    <button class="opt" data-ok>About 100,000 times</button>
+    <button class="opt">About 1,000 times</button>
+    <button class="opt">About 10 times</button>
+  </div>
+  <div class="q" data-why="5,000,000 writes/day ÷ 86,400 s/day ≈ 58 writes/s average; 58 × 3 (the peak factor) ≈ 174 writes/s at peak — the figure the linkshort exercise's model answer uses to size the write path.">
+    <p class="stem">In the linkshort exercise, roughly what is peak write QPS at a 3× peak factor?</p>
+    <button class="opt" data-ok>About 174 writes per second</button>
+    <button class="opt">About 58 writes per second</button>
+    <button class="opt">About 500 writes per second</button>
+  </div>
+  <div class="q" data-why="2.5 GB/day of new links × roughly 1,825 days in 5 years ≈ 4.5 TB — the model answer's storage figure, and small enough to fit on one disk while still being worth watching.">
+    <p class="stem">Over 5 years, roughly how much storage do linkshort's new links add, at 500 bytes/record?</p>
+    <button class="opt" data-ok>About 4.5 TB</button>
+    <button class="opt">About 450 GB</button>
+    <button class="opt">About 45 TB</button>
+  </div>
+</div>
+
+<div class="interview">
+<p><strong>Say it out loud (2 minutes): "Estimate QPS and 2-year storage for a system logging 20M events/day, 1KB each."</strong> Key points to hit, before opening the model answer: state the funnel out loud (events/day → QPS → storage); round to orders of magnitude and say "roughly"; compute both average and peak QPS with a stated peak factor; convert bytes/day to a retention-period total; end with a one-sentence "so what" about which resource (compute, storage, bandwidth) is actually the tight one.</p>
+<details>
+<summary>Model answer</summary>
+<p><em>"20M events/day at 1KB each is 20GB/day written. Average QPS: 20,000,000 ÷ ~100,000 seconds ≈ 230 events/s; at a 3× peak factor, roughly 700 events/s peak — well within one service instance's range. Storage: 20GB/day × ~730 days (2 years) ≈ 14.6 TB — now we're in partitioning/retention-policy territory, so I'd ask whether all 2 years needs to stay hot or whether older data can move to cheaper storage."</em> The tell that someone skipped this step: they jump straight to "we'll need Kafka and a data lake" without a single number to justify it.</p>
+</details>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> Alex Xu's <em>System Design Interview, Vol. 1</em> (cited in RESOURCES.md), Chapter 2, "Back-of-the-Envelope Estimation," walks through this exact funnel on a Twitter-scale example. <em>Latency Numbers Every Programmer Should Know</em> (also in RESOURCES.md) is the fuller version of today's latency table, worth skimming once.</p>
+
+<p class="next">New terms today are added to the <a href="../reference/glossary.html">glossary</a>.<br>
+<strong>Next lesson (Fri 11 Dec):</strong> scaling the stateless tier — load balancing, horizontal scaling, and why session state becomes a design decision once there's more than one server.<br><br>
+💬 Anything unclear — the funnel, the latency table, or the linkshort numbers? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

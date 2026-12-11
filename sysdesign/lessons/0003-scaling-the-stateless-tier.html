@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 3 · Scaling the stateless tier</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">System Design · Lesson 3 · ~30–40 min · 11 Dec 2026</p>
+<h1>Scaling the stateless tier: load balancers, health checks, and where session state goes</h1>
+<p class="byline">Lesson 2 told you linkshort needs ~5,400 requests/s at peak. One instance won't carry that comfortably. Today is the first "many machines" lesson: how requests get spread across a fleet of identical servers, and the one design decision that makes that easy or painful: where state lives.</p>
+
+<div class="callout"><strong>Why this matters beyond the interview:</strong> almost every real system starts here. The stateless tier is the cheap, easy part to scale, and every later lesson (caches, replicas, partitions) exists because the <em>stateful</em> part is not. Knowing exactly what makes a tier easy to scale tells you what to push out of it.</div>
+
+<h2>Recall: Lesson 2</h2>
+<p>No scrolling back.</p>
+<div class="quiz">
+  <div class="q" data-why="Average QPS is a smooth daily rate; the busiest minutes are what knock a system over, so you size for peak (average × a peak factor of 2–3×).">
+    <p class="stem">Why do we size capacity for peak QPS?</p>
+    <button class="opt" data-ok>Systems fail at peak</button>
+    <button class="opt">Averages cannot be computed</button>
+    <button class="opt">Peak numbers look bigger</button>
+  </div>
+  <div class="q" data-why="Memory is ~100 ns; a same-datacenter round trip is ~0.5 ms = 500,000 ns, so roughly 5,000×, the same order as 10,000×. Every extra network hop in a diagram is expensive next to memory.">
+    <p class="stem">A same-datacenter round trip is slower than memory by roughly what factor?</p>
+    <button class="opt" data-ok>About 10,000 times</button>
+    <button class="opt">About 100 times</button>
+    <button class="opt">About 10 times</button>
+  </div>
+</div>
+
+<h2>1 · Stateless means any server can answer any request</h2>
+<p>A <dfn data-en="a server that keeps nothing between requests that a later request depends on — every request carries (or can look up) everything needed to answer it, so any instance can serve any request" data-vn="giữ nguyên &quot;stateless&quot; — server không giữ trạng thái giữa các request; request nào cũng có thể do server nào xử lý">stateless</dfn> server holds no per-user data in its own memory or disk that the next request needs. That one property buys you <dfn data-en="adding more identical machines to share the load (scale out), as opposed to buying a bigger machine; works as long as the work can be split across machines" data-vn="giữ nguyên &quot;horizontal scaling&quot; — scale ngang, thêm nhiều máy giống nhau thay vì nâng cấp một máy">horizontal scaling</dfn>: add the 11th identical box and traffic just spreads out. The alternative, <dfn data-en="making one machine bigger (more CPU, RAM, disk) instead of adding machines; simple, but has a hard ceiling, costs more per unit at the top end, and leaves a single point of failure" data-vn="giữ nguyên &quot;vertical scaling&quot; — scale dọc, nâng cấp cấu hình một máy; đơn giản nhưng có trần và là điểm chết duy nhất">vertical scaling</dfn>, is simpler but hits a ceiling and leaves you with one machine whose death is an outage, a <dfn data-en="a component whose failure takes down the whole system because nothing can replace it; the thing redundancy exists to remove" data-vn="giữ nguyên &quot;single point of failure&quot; (SPOF) — điểm chết duy nhất; nó chết là cả hệ thống chết">single point of failure</dfn>.</p>
+<p>The piece that spreads requests is the <dfn data-en="a component that receives incoming requests and distributes them across a pool of backend servers, so no single server is overloaded and a dead one can be skipped" data-vn="giữ nguyên &quot;load balancer&quot; — bộ cân bằng tải, phân phối request đến nhiều server phía sau">load balancer</dfn>:</p>
+<pre><code>            clients
+               │
+        ┌──────▼───────┐   health checks (GET /healthz every 5s)
+        │ load balancer│◄──────────────────────────┐
+        └──┬────┬────┬─┘                           │
+           │    │    │   only healthy targets      │
+        ┌──▼┐ ┌─▼─┐ ┌▼──┐                          │
+        │S1 │ │S2 │ │S3 │ ── stateless app ────────┘
+        └─┬─┘ └─┬─┘ └─┬─┘
+          └─────┼─────┘
+        ┌───────▼────────┐
+        │ shared state:  │  sessions → Redis
+        │ DB, cache      │  data → Postgres
+        └────────────────┘
+</code></pre>
+
+<h2>2 · L4 vs L7: how much does the balancer look at?</h2>
+<p>An <dfn data-en="a load balancer working at the transport layer: it sees IPs and ports (TCP/UDP) but not the HTTP request, so it forwards connections quickly and cannot route by URL, header or cookie" data-vn="giữ nguyên &quot;L4 load balancer&quot; — cân bằng tải tầng 4 (TCP/UDP), chỉ thấy IP và port, không đọc được nội dung HTTP">L4 load balancer</dfn> forwards TCP connections without reading them: very fast, protocol-agnostic. An <dfn data-en="a load balancer working at the application layer: it parses HTTP, so it can route by path, host or header, terminate TLS, retry, and add headers, at the cost of more CPU per request" data-vn="giữ nguyên &quot;L7 load balancer&quot; — cân bằng tải tầng 7 (HTTP), đọc được path, header, cookie nên định tuyến thông minh hơn nhưng tốn CPU hơn">L7 load balancer</dfn> parses HTTP, so it can send <code>/api/*</code> to one pool and <code>/static/*</code> to another, and it usually does <dfn data-en="decrypting HTTPS at the load balancer so backends receive plain HTTP inside the private network; centralises certificates but means the internal hop is unencrypted unless re-encrypted" data-vn="giữ nguyên &quot;TLS termination&quot; — giải mã HTTPS ngay tại load balancer, backend nhận HTTP thường trong mạng nội bộ">TLS termination</dfn>. How it picks a server is the <em>algorithm</em>: <dfn data-en="a balancing strategy that hands requests to servers in rotation, one each; fair when requests cost about the same, poor when some are far heavier" data-vn="giữ nguyên &quot;round robin&quot; — chia lần lượt từng server theo vòng; công bằng khi request tốn công như nhau">round robin</dfn> is the default, and <dfn data-en="a balancing strategy that sends each request to the server currently holding the fewest open connections; adapts when requests have uneven cost" data-vn="giữ nguyên &quot;least connections&quot; — gửi request đến server đang có ít kết nối mở nhất; hợp khi request tốn công không đều">least connections</dfn> copes better when some requests are slow.</p>
+
+<h2>3 · Health checks: how a dead server stops getting traffic</h2>
+<p>A <dfn data-en="a probe the load balancer sends to each backend on a schedule (e.g. GET /healthz); after several consecutive failures the backend is removed from rotation, and re-added after it passes again" data-vn="giữ nguyên &quot;health check&quot; — kiểm tra sức khỏe định kỳ; fail liên tiếp vài lần thì bị gỡ khỏi vòng chia tải">health check</dfn> is what turns "a server died" from an outage into a blip. Two rules: require several consecutive failures before ejecting (one dropped packet shouldn't remove a server), and keep the check <em>shallow</em>. If <code>/healthz</code> queries the database and the database hiccups, every server fails its check at once and the balancer ejects the whole fleet. Check "this process can serve", not "every dependency is perfect".</p>
+
+<h2>4 · The real decision: where does session state live?</h2>
+<p>Login state has to live <em>somewhere</em>. Three answers:</p>
+<ul>
+<li><strong>In server memory plus <dfn data-en="making the load balancer send every request from one client to the same backend (via cookie or IP hash), so state kept in that server's memory is found again" data-vn="giữ nguyên &quot;sticky session&quot; — ghim một client vào một server cố định để state trong RAM server đó còn dùng được">sticky sessions</dfn>.</strong> Works with zero extra infrastructure. But load becomes uneven, and when that server dies or is replaced, its users are logged out.</li>
+<li><strong>In an <dfn data-en="a shared store outside the app servers (typically Redis) that holds session data, so any app server can load it by session ID and the app tier stays stateless" data-vn="giữ nguyên &quot;external session store&quot; — kho session dùng chung bên ngoài (thường Redis) để mọi app server đều đọc được">external session store</dfn>.</strong> Any server loads the session by ID. Costs one extra network hop (~0.5 ms, Lesson 2's table) per request, and the store itself must now be highly available.</li>
+<li><strong>In the client (a signed token such as a JWT).</strong> No lookup at all, but you cannot easily revoke it before it expires, and it grows the request size.</li>
+</ul>
+
+<h2>5 · Where you've already met this</h2>
+<p>linkshort (<code>go/</code>) is stateless almost by accident: a redirect needs only the short code, so any instance works, which is why scaling it is just "run more copies". The work .NET stack's cookie-vs-JWT auth discussions (<code>backend/</code>) are option 3 above; today only adds the fleet-level consequences (sticky vs shared store).</p>
+
+<h2>6 · Trade-off table</h2>
+<div class="cmp-wrap">
+<table class="cmp">
+<thead><tr><th>Option</th><th>Choose it when</th><th>What it costs</th></tr></thead>
+<tbody>
+<tr><th>L4 balancer</th><td>raw TCP throughput, non-HTTP protocols, simple pools</td><td>no routing by path or header; no HTTP-aware retries</td></tr>
+<tr><th>L7 balancer</th><td>path-based routing, TLS termination, canary releases</td><td>more CPU per request; the balancer is now a bigger piece to scale</td></tr>
+<tr><th>Sticky sessions</th><td>legacy app with in-memory sessions you can't change yet</td><td>uneven load; logout on server loss; awkward deploys</td></tr>
+<tr><th>External session store</th><td>default for new systems; need instant revocation</td><td>extra hop per request; store must be replicated</td></tr>
+<tr><th>Signed client token</th><td>very high read volume, many services verifying identity</td><td>hard to revoke early; larger requests</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2>7 · Design exercise: size and shape linkshort's stateless tier</h2>
+<p>Prompt: <strong>linkshort peaks at ~5,200 redirect reads/s plus ~174 writes/s (Lesson 2). One app instance handles ~1,000 requests/s at p99 &lt; 50 ms, and you don't want to run any instance above 60% of that. The service must survive losing one availability zone (a separate data-centre within a region). Admins also log in to a dashboard (about 2,000 concurrent sessions). Decide: how many instances, how they're spread, L4 or L7, how admin sessions are stored, and what the health check does.</strong> Sketch it before opening the answer.</p>
+<details>
+<summary>Model answer</summary>
+<p><strong>Instance count.</strong> Total ≈ 5,400 req/s. Usable capacity per instance = 1,000 × 60% = 600 req/s. 5,400 ÷ 600 = 9 instances. Add one spare (N+1): <strong>10 instances</strong>.</p>
+<p><strong>Zones.</strong> Spread 4 / 3 / 3 across three zones. Lose the 4-instance zone and 6 remain: 6 × 1,000 = 6,000 req/s at full tilt, which still covers the 5,400 peak. It's tight, so call it a degraded-but-up state and say you'd autoscale to refill.</p>
+<p><strong>L7.</strong> Redirects and the admin dashboard are different paths with different pools and scaling behaviour, and you want TLS terminated centrally. An L4 balancer can't split by path. (The managed answer: an AWS ALB or Azure Application Gateway; the balancer itself runs redundantly across zones, so it isn't a SPOF.)</p>
+<p><strong>Sessions.</strong> Redirects need none. Admin sessions: an external store (Redis, replicated). 2,000 sessions × a few KB is megabytes, so size isn't the problem; availability is. Sticky sessions would log admins out on every deploy.</p>
+<p><strong>Health check.</strong> <code>/healthz</code> returns 200 if the process is up and its own pool is initialised; it does <em>not</em> query Postgres. Eject after 3 failures in a row at 5 s intervals; readmit after 2 passes. A separate, deeper <code>/readyz</code> can gate deployments, never the live rotation.</p>
+</details>
+
+<h2>Check yourself</h2>
+<p>Answer from memory. Retrieval is the point.</p>
+<div class="quiz">
+  <div class="q" data-why="Only an L7 balancer parses HTTP, so only it can see the URL path. L4 sees IPs and ports, nothing inside the request.">
+    <p class="stem">Which load balancer can route by URL path?</p>
+    <button class="opt" data-ok>Layer 7 balancer</button>
+    <button class="opt">Layer 4 balancer</button>
+    <button class="opt">Neither layer works</button>
+  </div>
+  <div class="q" data-why="Pinning users to one server skews load toward whichever servers got the heavy users, and a dead or replaced server takes its in-memory sessions with it.">
+    <p class="stem">What is the main cost of sticky sessions?</p>
+    <button class="opt" data-ok>Uneven load, painful failover</button>
+    <button class="opt">Slower TLS handshakes everywhere</button>
+    <button class="opt">Mandatory database sharding now</button>
+  </div>
+  <div class="q" data-why="Keeping sessions in a shared external store (e.g. Redis) means any app server can load any session by ID, so the app tier stays stateless and scales horizontally.">
+    <p class="stem">Where should session state live to keep servers stateless?</p>
+    <button class="opt" data-ok>External shared store</button>
+    <button class="opt">Server local memory</button>
+    <button class="opt">Load balancer disk</button>
+  </div>
+  <div class="q" data-why="After several consecutive failed probes the balancer removes the target from rotation and re-adds it once it passes again. It does not restart anything; that is an orchestrator's job.">
+    <p class="stem">A server fails its health check. What does the balancer do?</p>
+    <button class="opt" data-ok>Stops routing traffic</button>
+    <button class="opt">Restarts the server</button>
+    <button class="opt">Doubles its weight</button>
+  </div>
+  <div class="q" data-why="Peak 6,000 req/s ÷ 1,500 req/s per instance = 4 to carry the load; one extra (N+1) so a single failure still leaves enough capacity gives 5.">
+    <p class="stem">Peak is 6,000 req/s; one instance handles 1,500. Instances needed to survive one failure?</p>
+    <button class="opt" data-ok>Five instances</button>
+    <button class="opt">Four instances</button>
+    <button class="opt">Three instances</button>
+  </div>
+</div>
+
+<div class="interview">
+<p><strong>Say it out loud (2 minutes): "Your web tier has 4 servers with in-memory sessions behind a round-robin balancer, and users are randomly logged out. What's wrong and how do you fix it?"</strong> Key points to hit: name the cause (each request may land on a server that doesn't hold the session); the two fixes (sticky sessions as a quick patch, external session store as the real fix); the cost of each; and mention that deploys and server loss would also log users out under the sticky approach.</p>
+<details>
+<summary>Model answer</summary>
+<p><em>"Round robin sends consecutive requests to different servers, but the session lives in one server's memory, so most requests land where it doesn't exist and look logged-out. Quick patch: sticky sessions at the L7 balancer via a cookie. That works, but load is uneven and anyone on a server that dies or gets deployed loses their session. The real fix is making the tier stateless: move sessions to Redis keyed by session ID, so any server can answer. That adds about half a millisecond per request and makes Redis something I must run replicated. If identity checks are very hot and revocation isn't critical, a signed token removes even that lookup."</em></p>
+</details>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> Alex Xu, <em>System Design Interview, Vol. 1</em> (RESOURCES.md), Chapter 1, "Scale From Zero To Millions Of Users": the load balancer, stateless web tier and session-store progression, in about 15 pages. For failure behaviour under load, the Amazon Builders' Library pieces on load shedding and timeouts/retries (also in RESOURCES.md) pick up where this leaves off.</p>
+
+<p class="next">New terms today are added to the <a href="../reference/glossary.html">glossary</a>.<br>
+<strong>Next lesson (Mon 14 Dec):</strong> caching at scale — cache-aside vs write-through vs write-behind, stampedes, invalidation, and where a CDN fits.<br><br>
+💬 Anything unclear — L4 vs L7, the instance math, or the session options? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

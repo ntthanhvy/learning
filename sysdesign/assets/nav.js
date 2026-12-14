@@ -13,6 +13,7 @@
     { n: 1, date: "2026-12-07", title: "The 45-minute framework", file: "lessons/0001-the-design-interview-framework.html" },
     { n: 2, date: "2026-12-09", title: "Back-of-the-envelope estimation", file: "lessons/0002-back-of-the-envelope-estimation.html" },
     { n: 3, date: "2026-12-11", title: "Scaling the stateless tier", file: "lessons/0003-scaling-the-stateless-tier.html" },
+    { n: 4, date: "2026-12-14", title: "Caching at scale", file: "lessons/0004-caching-at-scale.html" },
   ];
 
   const REFS = [

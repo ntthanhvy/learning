@@ -57,6 +57,26 @@
   <tr><td>external session store</td><td>kho session dùng chung (thường Redis)</td><td>a shared store outside the app servers holding session data, so the app tier stays stateless</td></tr>
 </table>
 
+<h2 id="l4">Lesson 4 — Caching at scale</h2>
+<table class="gloss">
+  <tr><th>Term</th><th>Tiếng Việt (dev-style)</th><th>In software</th></tr>
+  <tr><td>cache</td><td>bộ nhớ đệm</td><td>a small, fast store holding copies of data that is slow to fetch, trading freshness for speed</td></tr>
+  <tr><td>hit rate</td><td>tỉ lệ cache hit</td><td>the fraction of reads answered from the cache; the database sees only the misses</td></tr>
+  <tr><td>eviction policy</td><td>quy tắc đẩy entry khi đầy (LRU)</td><td>the rule for which entry to drop when the cache is full; LRU is the common default</td></tr>
+  <tr><td>cache-aside</td><td>app tự đọc/nạp cache</td><td>the app checks the cache, on a miss reads the database and fills the cache itself</td></tr>
+  <tr><td>write-through</td><td>ghi đồng thời cache và DB</td><td>every write goes to cache and database together before it is acknowledged</td></tr>
+  <tr><td>write-behind</td><td>ghi cache trước, flush DB sau</td><td>the write is acknowledged after the cache; flushed to the database later, so it can be lost</td></tr>
+  <tr><td>cache invalidation</td><td>xóa/cập nhật cache khi dữ liệu gốc đổi</td><td>removing or updating cached entries when the source changes, so readers stop seeing stale values</td></tr>
+  <tr><td>TTL</td><td>thời gian sống của entry</td><td>time to live: how long a cache entry may be served before it expires</td></tr>
+  <tr><td>cache stampede</td><td>nhiều request cùng rebuild một key (thundering herd)</td><td>many requests miss the same key at once and all hit the database to rebuild it</td></tr>
+  <tr><td>request coalescing</td><td>gom request cùng key thành một lần tải</td><td>one request rebuilds a missing entry while concurrent requests for the same key wait (Go: singleflight)</td></tr>
+  <tr><td>jitter</td><td>độ lệch ngẫu nhiên</td><td>a small random offset added to timings so many entries do not expire at the same instant</td></tr>
+  <tr><td>negative caching</td><td>cache kết quả không tồn tại</td><td>caching that a key does not exist, with a short TTL, so missing-key lookups skip the database</td></tr>
+  <tr><td>hot key</td><td>key nhận lượng truy cập áp đảo</td><td>a single key receiving a disproportionate share of traffic; can overload the one node that owns it</td></tr>
+  <tr><td>CDN</td><td>mạng phân phối nội dung</td><td>servers in many locations that cache responses near users, without reaching your origin</td></tr>
+  <tr><td>origin</td><td>server gốc</td><td>your own backend that a CDN or cache falls back to on a miss</td></tr>
+</table>
+
 <script src="../assets/nav.js"></script>
 </body>
 </html>

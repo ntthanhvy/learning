@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 4 · Caching at scale</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">System Design · Lesson 4 · ~30–40 min · 14 Dec 2026</p>
+<h1>Caching at scale: patterns, stampedes, invalidation, and where a CDN fits</h1>
+<p class="byline">Lesson 3 gave you a fleet of identical app servers. They all share one database, and that database is now the bottleneck: a Postgres node can't answer 5,200 reads a second the way ten app servers can. Today is the cheapest fix there is, and the one most likely to bite back: putting a fast copy of the data in front of it.</p>
+
+<div class="callout"><strong>Why this matters beyond the interview:</strong> a <dfn data-en="a small, fast store that keeps copies of data that is slow to fetch or compute, so repeated reads skip the slow path; it trades freshness for speed" data-vn="giữ nguyên &quot;cache&quot; — bộ nhớ đệm, lưu bản sao dữ liệu hay đọc để khỏi gọi nguồn chậm">cache</dfn> is the first tool every design reaches for, and every real incident involving one has the same shape: it was added for speed and quietly became something the system cannot live without. Knowing the patterns tells you what to build; knowing the failure modes tells you what to say next.</div>
+
+<h2>Recall: Lesson 3</h2>
+<p>No scrolling back.</p>
+<div class="quiz">
+  <div class="q" data-why="If /healthz queries the database and the database hiccups, every server fails at once and the balancer ejects the whole fleet. Check that the process can serve, not that every dependency is perfect.">
+    <p class="stem">Why must a load-balancer health check stay shallow?</p>
+    <button class="opt" data-ok>Database blips eject whole fleet</button>
+    <button class="opt">Probes cost too much money</button>
+    <button class="opt">Balancers ignore deep response bodies</button>
+  </div>
+  <div class="q" data-why="3,000 ÷ 1,000 = 3 to carry the load, plus one spare (N+1) so a single failure still leaves enough: 4.">
+    <p class="stem">Peak is 3,000 req/s and one instance handles 1,000. How many instances survive one failure?</p>
+    <button class="opt" data-ok>Four instances</button>
+    <button class="opt">Three instances</button>
+    <button class="opt">Six instances</button>
+  </div>
+</div>
+
+<h2>1 · The idea, and the number that matters</h2>
+<p>A cache keeps copies of hot data in memory (~100 ns, or ~0.5 ms across the network, Lesson 2's table) so reads skip the database (milliseconds). The number that governs everything is the <dfn data-en="the fraction of reads answered from the cache; at 90% only 1 read in 10 reaches the database, so small gains near 100% cut backend load sharply" data-vn="giữ nguyên &quot;hit rate&quot; — tỉ lệ request được cache trả lời, không phải xuống DB">hit rate</dfn> (the fraction of reads served from the cache). The database sees only the misses, so at 90% it carries 10% of the load and at 99% just 1%, ten times less again. Hit rate depends on how skewed your traffic is (a few keys get most reads) and on how much memory you give it. When the cache is full, the <dfn data-en="the rule for which entry to drop when the cache is full; LRU (least recently used) is the common default" data-vn="giữ nguyên &quot;eviction policy&quot; — quy tắc chọn entry bị đẩy ra khi cache đầy, phổ biến là LRU">eviction policy</dfn> decides who gets dropped; LRU (least recently used) is the usual default.</p>
+
+<h2>2 · Three ways to wire it in</h2>
+<pre><code>cache-aside           write-through            write-behind
+ app─►cache  hit→done   app─►cache─►DB           app─►cache ─ack─► app
+   │ miss                  (both, then ack)               └──async batch──► DB
+   └►DB─►fill cache</code></pre>
+<ul>
+<li><strong><dfn data-en="the application checks the cache first, on a miss reads the database and fills the cache itself; the cache never talks to the database, and a cache outage just means slower reads" data-vn="giữ nguyên &quot;cache-aside&quot; — app tự kiểm tra cache, miss thì đọc DB rồi tự nạp lại cache">cache-aside</dfn>:</strong> the app checks the cache, on a miss reads the DB and fills the cache. The default for read-heavy systems. If the cache dies, you get slower reads, not wrong ones.</li>
+<li><strong><dfn data-en="every write goes to the cache and the database together before it is acknowledged; reads are always fresh, but each write pays for both" data-vn="giữ nguyên &quot;write-through&quot; — ghi đồng thời vào cache và DB trước khi trả về thành công">write-through</dfn>:</strong> writes update cache and DB together, so reads right after a write are fresh. Each write is slower, and you cache data nobody may ever read.</li>
+<li><strong><dfn data-en="the write is acknowledged after hitting only the cache, and the cache flushes to the database later in batches; very fast writes, but acknowledged data is lost if the cache dies before flushing" data-vn="giữ nguyên &quot;write-behind&quot; (write-back) — ghi vào cache rồi trả OK, flush xuống DB sau; nhanh nhưng mất dữ liệu nếu cache chết trước khi flush">write-behind</dfn>:</strong> acknowledge after the cache, flush to the DB later. Great for write-heavy counters (view counts); dangerous for anything you can't afford to lose, because "saved" data lived only in memory.</li>
+</ul>
+
+<h2>3 · Invalidation: the genuinely hard part</h2>
+<p><dfn data-en="removing or updating cached entries when the source data changes, so readers stop seeing stale values; hard because the writer must know every place a copy lives" data-vn="giữ nguyên &quot;cache invalidation&quot; — xóa/cập nhật cache khi dữ liệu gốc đổi">Cache invalidation</dfn> means making stale copies go away when the source changes. Three tools, often combined: a <dfn data-en="time to live: how long a cache entry may be served before it expires and must be reloaded; the simplest invalidation, bounding how stale data can get" data-vn="giữ nguyên &quot;TTL&quot; — thời gian sống của một entry trước khi hết hạn">TTL</dfn> (every entry expires after N seconds, which bounds staleness with no coordination), <em>delete on write</em> (the writer removes the key so the next read reloads it), and versioned keys (<code>user:42:v7</code>, so old versions are simply never asked for). Prefer <strong>delete over update</strong> on write: two concurrent writers updating the cache can leave the older value last; a delete just forces a fresh read. Even so, a read racing a write can re-fill the old value, which is why a TTL stays as the safety net. Say the staleness bound out loud: "up to 60 s stale" is a design decision, not a bug.</p>
+
+<h2>4 · Failure mode: the stampede</h2>
+<p>A <dfn data-en="many requests miss the same key at once (e.g. a hot entry expires) and all hit the database to rebuild it together, which can overload it; also called thundering herd" data-vn="giữ nguyên &quot;cache stampede&quot; (thundering herd) — nhiều request cùng miss một key và đồng loạt đổ xuống DB">cache stampede</dfn> happens when a popular key expires and thousands of requests miss it in the same instant; all of them query the database to rebuild the same value. The database that the cache was protecting gets the full load at the worst moment. Defences:</p>
+<ul>
+<li><dfn data-en="letting one request rebuild a missing cache entry while concurrent requests for the same key wait for its result, so the database sees one query instead of thousands (Go: singleflight)" data-vn="giữ nguyên &quot;request coalescing&quot; (single-flight) — gom các request cùng key thành một lần tải">Request coalescing</dfn>: one request rebuilds, the rest wait for its result. In Go this is <code>golang.org/x/sync/singleflight</code>.</li>
+<li><dfn data-en="a small random offset added to timings (here TTLs) so many entries do not expire at the same instant" data-vn="giữ nguyên &quot;jitter&quot; — độ lệch ngẫu nhiên nhỏ để tránh mọi thứ hết hạn cùng lúc">Jitter</dfn> on TTLs (e.g. 24 h ± 10%), so a million keys loaded together don't all expire together.</li>
+<li><dfn data-en="caching the fact that a key does not exist (with a short TTL), so repeated lookups for missing keys do not all reach the database" data-vn="giữ nguyên &quot;negative caching&quot; — cache cả kết quả &quot;không tồn tại&quot;, TTL ngắn">Negative caching</dfn>: remember "this key doesn't exist" for a few seconds, so a scanner hammering random IDs doesn't reach the DB every time.</li>
+<li>A <dfn data-en="a single key receiving a disproportionate share of traffic (a viral link); it can overload the one cache node that owns it however many nodes you have" data-vn="giữ nguyên &quot;hot key&quot; — một key nhận lượng truy cập áp đảo">hot key</dfn> (one viral entry) can overload even the single cache node that owns it. Add a small in-process cache in each app server for the top few keys.</li>
+</ul>
+
+<h2>5 · Where a <dfn data-en="content delivery network: servers spread across many locations that cache responses near users, so popular content is served without reaching your origin" data-vn="giữ nguyên &quot;CDN&quot; — mạng phân phối nội dung, cache gần người dùng">CDN</dfn> fits</h2>
+<p>A CDN is a cache run by someone else, in dozens of locations near your users. It answers from its edge without touching your <dfn data-en="your own backend that a CDN or cache falls back to on a miss; the source of truth for the content" data-vn="giữ nguyên &quot;origin&quot; — server gốc của bạn, nơi CDN/cache quay về khi miss">origin</dfn> at all, so it removes both latency and load. It suits responses that are identical for many users and tolerate being a little stale: static files, public pages, and redirects. You control it with the same <code>Cache-Control</code> headers you met in <code>backend/</code>; the new part today is seeing it as the outermost layer of a stack: CDN → app-local cache → shared cache (Redis) → database.</p>
+
+<h2>6 · Where you've already met this</h2>
+<p><code>backend/</code>'s HTTP caching lessons (ETags, <code>Cache-Control</code>, output caching) were the CDN and browser layer. The food-delivery pipeline's dbt models are a cache in spirit: a precomputed answer that is refreshed on a schedule, with the schedule as the staleness bound. Today adds the shared server-side layer between app and database, and its failure modes.</p>
+
+<h2>7 · Trade-off table</h2>
+<div class="cmp-wrap">
+<table class="cmp">
+<thead><tr><th>Option</th><th>Choose it when</th><th>What it costs</th></tr></thead>
+<tbody>
+<tr><th>Cache-aside</th><td>read-heavy, tolerates brief staleness; the default</td><td>first read after a miss is slow; stale until TTL or delete</td></tr>
+<tr><th>Write-through</th><td>read-after-write freshness matters; reads outnumber writes</td><td>slower writes; caches data that may never be read</td></tr>
+<tr><th>Write-behind</th><td>very high write rates on data you can afford to lose a little of</td><td>acknowledged writes can be lost; DB lags behind the cache</td></tr>
+<tr><th>TTL only</th><td>staleness of N seconds is acceptable and writers can't be changed</td><td>stale up to the full TTL; synchronised expiry causes stampedes</td></tr>
+<tr><th>Delete on write</th><td>users must see their own changes quickly</td><td>every writer must know every key; races need a TTL backstop</td></tr>
+<tr><th>CDN</th><td>public, identical-for-everyone content; global users</td><td>purging is slow and coarse; wrong headers cache private data</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2>8 · Design exercise: put a cache in front of linkshort</h2>
+<p>Prompt: <strong>linkshort peaks at ~5,200 redirect reads/s and ~174 writes/s (Lesson 2). The Postgres primary plus replicas can comfortably serve ~1,000 point lookups/s. Each cached entry (short code → long URL) is ~300 bytes; 100M new links are created per day. Links can be edited or deleted by their owner, and a deleted link must stop redirecting within a minute. Traffic is highly skewed: a few viral links get a large share. Decide: the minimum hit rate you need, how much memory, which pattern, TTL and invalidation, how you stop a stampede on a viral link, and what happens if the cache cluster goes down.</strong> Sketch it before opening the answer.</p>
+<details>
+<summary>Model answer</summary>
+<p><strong>Hit rate.</strong> The DB budget is 1,000/s of 5,200, so misses must be ≤ 19%: hit rate ≥ 81% just to survive. Aim for 95%+, leaving the DB ~260/s and room for growth.</p>
+<p><strong>Memory.</strong> Don't cache everything. Skew means the hot set is small: say 20M active links × 300 B = 6 GB, one Redis node's worth. Run a primary plus replica for availability, with LRU eviction. (A full year of links, 36B × 300 B ≈ 11 TB, would be absurd to hold in memory, which is the point.)</p>
+<p><strong>Pattern.</strong> Cache-aside: reads dominate (30:1), the data is tiny and immutable most of the time, and a cache outage must degrade rather than corrupt. Write-through adds cost for links nobody opens; write-behind could lose a just-created link.</p>
+<p><strong>TTL and invalidation.</strong> TTL 24 h with ±10% jitter as the backstop. On edit or delete the service deletes the key (not updates it). Deleted-within-a-minute is met by the delete-on-write path; if that delete is lost, the TTL still bounds it, so state the honest worst case ("normally instant, at most 24 h if the delete fails"). If 24 h is unacceptable for takedowns, shorten the TTL for flagged links or retry the delete from an outbox (<code>backend/</code>). Add negative caching (60 s) for unknown codes so scanners don't reach Postgres.</p>
+<p><strong>Viral link.</strong> Coalesce misses with singleflight in each app instance, and keep a tiny in-process LRU (say 1,000 entries, 5 s TTL) so the hottest codes never even hit Redis. Mention the CDN: a redirect with a short <code>Cache-Control: max-age</code> lets the edge absorb the truly viral ones (Lesson 5 weighs this against 301 vs 302).</p>
+<p><strong>Cache down.</strong> Honest answer: 5,200/s lands on a DB that can take 1,000/s. The cache has become load-bearing. Mitigations: replica plus automatic failover, load shedding (return 503 on excess misses rather than melt the DB), per-instance coalescing, and warming the cache before taking traffic after a cold restart. Say plainly that "cache-aside degrades gracefully" is only true while the DB can absorb the miss load.</p>
+</details>
+
+<h2>Check yourself</h2>
+<p>Answer from memory. Retrieval is the point.</p>
+<div class="quiz">
+  <div class="q" data-why="In cache-aside the application owns the logic: check the cache, on a miss read the database and populate the cache. Write-through and write-behind are about writes.">
+    <p class="stem">Which pattern reads cache first, then fills it from the database on a miss?</p>
+    <button class="opt" data-ok>Cache-aside pattern</button>
+    <button class="opt">Write-behind pattern</button>
+    <button class="opt">Write-through pattern</button>
+  </div>
+  <div class="q" data-why="When a hot entry expires or is missing, many concurrent requests all miss together and all rebuild it from the database at once, which can overload it.">
+    <p class="stem">What is a cache stampede?</p>
+    <button class="opt" data-ok>Many requests rebuild together</button>
+    <button class="opt">Cache fills beyond capacity</button>
+    <button class="opt">Stale entries never expire</button>
+  </div>
+  <div class="q" data-why="Request coalescing makes one request rebuild while the others wait, and jittered TTLs stop many keys expiring in the same instant. Longer uniform TTLs only delay the cliff, and disabling the cache removes the protection entirely.">
+    <p class="stem">Which pair best defends against a stampede on a hot key?</p>
+    <button class="opt" data-ok>Coalesce misses, jitter TTLs</button>
+    <button class="opt">Lengthen every TTL uniformly</button>
+    <button class="opt">Disable the cache entirely</button>
+  </div>
+  <div class="q" data-why="The write is acknowledged once it is in the cache. If the cache node dies before flushing to the database, data the client was told was saved is gone.">
+    <p class="stem">What is the main risk of write-behind caching?</p>
+    <button class="opt" data-ok>Acknowledged writes can vanish</button>
+    <button class="opt">Reads always return stale</button>
+    <button class="opt">Every write becomes slower</button>
+  </div>
+  <div class="q" data-why="10% miss: 10,000 × 0.10 = 1,000 reads/s. At 99% it would be just 100/s, which is why the last few percent matter.">
+    <p class="stem">Reads are 10,000/s and hit rate is 90%. How many reach the database?</p>
+    <button class="opt" data-ok>1,000 reads/s</button>
+    <button class="opt">9,000 reads/s</button>
+    <button class="opt">100 reads/s</button>
+  </div>
+</div>
+
+<div class="interview">
+<p><strong>Say it out loud (2 minutes): "Your read-heavy API's database is at 90% CPU. You add Redis in front of it. What can go wrong, and how do you design for it?"</strong> Key points to hit: choose cache-aside and say why; give the staleness bound and how entries are invalidated (TTL plus delete on write); name the stampede and its fixes (coalescing, jitter); mention a hot key and negative caching; finish by noting the cache is now load-bearing, so ask what the DB does when it's cold or down.</p>
+<details>
+<summary>Model answer</summary>
+<p><em>"I'd use cache-aside: the app checks Redis, and on a miss reads Postgres and fills the key with a TTL plus jitter. Staleness is bounded by the TTL, and writers delete the key on update so most changes show quickly. The risks: first, a stampede, where a hot key expires and thousands of requests rebuild it at once, so I'd coalesce misses per key and jitter expiries. Second, a hot key can overload one Redis node, so I'd add a tiny in-process cache for the top keys. Third, scanners asking for missing IDs bypass the cache, so I'd cache negatives briefly. And the big one: once the DB runs at 10% of its old load, the system silently depends on the cache. If Redis restarts cold, the full load hits Postgres, so I'd plan failover, warming, and load shedding."</em></p>
+</details>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> Alex Xu, <em>System Design Interview, Vol. 1</em> (RESOURCES.md), the caching sections of Chapter 1 ("Scale From Zero To Millions Of Users"), about 5 pages, and the Amazon Builders' Library article on load shedding for the "cache is down" scenario. Kleppmann's DDIA treats cache invalidation inside its replication and derived-data discussions, which later lessons cover.</p>
+
+<p class="next">New terms today are added to the <a href="../reference/glossary.html">glossary</a>.<br>
+<strong>Next lesson (Wed 16 Dec):</strong> design exercise — a URL shortener at 100M URLs/day: ID generation, the read-heavy cache path, and 301 vs 302.<br><br>
+💬 Anything unclear — the three write patterns, stampedes, or the hit-rate math? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

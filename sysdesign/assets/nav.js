@@ -14,6 +14,7 @@
     { n: 2, date: "2026-12-09", title: "Back-of-the-envelope estimation", file: "lessons/0002-back-of-the-envelope-estimation.html" },
     { n: 3, date: "2026-12-11", title: "Scaling the stateless tier", file: "lessons/0003-scaling-the-stateless-tier.html" },
     { n: 4, date: "2026-12-14", title: "Caching at scale", file: "lessons/0004-caching-at-scale.html" },
+    { n: 5, date: "2026-12-16", title: "Design exercise: URL shortener", file: "lessons/0005-design-url-shortener.html" },
   ];
 
   const REFS = [

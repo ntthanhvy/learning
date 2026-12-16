@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 5 · Design exercise: URL shortener</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">System Design · Lesson 5 · Design exercise · ~30–40 min · 16 Dec 2026</p>
+<h1>Design exercise: a URL shortener at 100M new links a day</h1>
+<p class="byline">Four lessons of tools: the framework, estimation, the stateless tier, caching. Today you use all four on one prompt, the classic one, and the one you've already built a small version of. Short recap, then the full six steps with a hidden model answer for each. Try each step on paper before you open it.</p>
+
+<div class="callout"><strong>The win today:</strong> you can run steps 1–6 on a real prompt and land on a design with numbers behind every choice: how short codes are generated without collisions, why reads dominate, and why you pick 302 over 301.</div>
+
+<h2>Recall: Lesson 4</h2>
+<p>No scrolling back.</p>
+<div class="quiz">
+  <div class="q" data-why="95% of reads hit the cache, so only 5% reach the database: 10,000 × 0.05 = 500 reads/s.">
+    <p class="stem">Reads are 10,000/s with a 95% hit rate. How many reach the database?</p>
+    <button class="opt" data-ok>500 reads/s</button>
+    <button class="opt">9,500 reads/s</button>
+    <button class="opt">50 reads/s</button>
+  </div>
+  <div class="q" data-why="Request coalescing lets one request rebuild the entry while the others wait for its result, so the database sees one query instead of thousands.">
+    <p class="stem">Which defence stops thousands of requests rebuilding one hot key?</p>
+    <button class="opt" data-ok>Coalesce misses per key</button>
+    <button class="opt">Raise TTL to hours</button>
+    <button class="opt">Switch to write-behind mode</button>
+  </div>
+</div>
+
+<h2>1 · Recap: the six steps, in one breath</h2>
+<p>Requirements (functional, then non-functional) → estimates → API → data model → high-level design → deep dive and trade-offs (Lesson 1). Keep the clock honest: roughly 5, 5, 5, 5, 10, 15 minutes. Today's exercise is the standard <em>System Design Interview, Vol. 1</em> chapter on this prompt (RESOURCES.md), and the one design that appears in more interview loops than any other, so it is worth being fluent in.</p>
+
+<h2>2 · Where you've already met this</h2>
+<p>linkshort (<code>go/</code>) is this system at toy scale: <code>POST /links</code>, <code>GET /{code}</code>, one Postgres table, a random code. Today we ask what breaks at 100M links a day, and each answer comes from a lesson you have already had: estimates (Lesson 2) say how big, the stateless tier (Lesson 3) says how it scales out, and caching (Lesson 4) says how reads survive. <code>backend/</code>'s idempotency lessons cover the "same long URL submitted twice" question; bridge to them in one line, don't re-derive them.</p>
+
+<h2>3 · The prompt</h2>
+<p><strong>Design a URL shortener. Users create a short link for a long URL, and anyone opening the short link is redirected. 100M new links per day. Reads outnumber writes 10:1. Links live until deleted. A redirect must feel instant (p99 under 50 ms server-side). Owners can delete a link, and a deleted link must stop redirecting within a minute. Basic click counts are wanted.</strong></p>
+
+<h2>4 · The six steps, each with a model answer</h2>
+
+<h3>Step 1 · Requirements</h3>
+<p>Write down functional and non-functional requirements, and two questions you'd ask the interviewer.</p>
+<details>
+<summary>Model answer</summary>
+<p><strong>Functional:</strong> create a short link from a long URL; redirect on open; delete a link; count clicks. <strong>Out of scope, said aloud:</strong> user accounts beyond an owner id, custom aliases, link previews. Custom aliases are a clean extension and I'd mention that.</p>
+<p><strong>Non-functional:</strong> redirect p99 &lt; 50 ms; high availability for reads (a dead redirect breaks every page that embeds the link); durability (a created link must never be lost); a deleted link stops redirecting within 60 s; short codes should not be trivially guessable. Eventual consistency on click counts is fine.</p>
+<p><strong>Questions to ask:</strong> do identical long URLs share one code (assume no: one code per creation, simpler and lets owners delete independently)? Do links expire (assume no)?</p>
+</details>
+
+<h3>Step 2 · Estimates</h3>
+<p>Do the funnel from Lesson 2: QPS, storage and bandwidth. Peak factor 3×. Then say what the numbers imply.</p>
+<details>
+<summary>Model answer</summary>
+<p><strong>Writes:</strong> 100M ÷ 86,400 ≈ 1,160/s average, ≈ 3,500/s peak. <strong>Reads:</strong> 10× that: 1B/day ≈ 11,600/s average, ≈ 35,000/s peak.</p>
+<p><strong>Storage:</strong> ~500 B per record × 100M = 50 GB/day ≈ 18 TB/year ≈ 90 TB over five years. <strong>Bandwidth:</strong> a redirect is ~300 B, so 35,000 × 300 B ≈ 10 MB/s out, trivial. Writes in: 3,500 × 500 B ≈ 1.7 MB/s.</p>
+<p><strong>Code length:</strong> five years is ~180B links. Seven <dfn data-en="a base-62 encoding using the digits 0-9 and letters a-z and A-Z, so each character carries about six bits; seven characters give 62^7, roughly 3.5 trillion, distinct codes" data-vn="giữ nguyên &quot;base62&quot; — mã hóa số bằng 62 ký tự (0-9, a-z, A-Z) để ra chuỗi ngắn, URL-safe">base62</dfn> characters give 62<sup>7</sup> ≈ 3.5 trillion codes, about 19× headroom, so seven characters it is.</p>
+<p><strong>So what:</strong> reads are the volume problem (35k/s peak is far beyond one Postgres, but trivial for a cache at a 95%+ hit rate). Storage at ~90 TB is the other problem: it doesn't fit one machine comfortably, so the data tier needs partitioning (Lesson 8). Bandwidth is a non-issue.</p>
+</details>
+
+<h3>Step 3 · API</h3>
+<p>Sketch the endpoints, including the redirect itself and the status code you return.</p>
+<details>
+<summary>Model answer</summary>
+<pre><code>POST   /v1/links        {long_url, owner_id}  → 201 {code, short_url}
+DELETE /v1/links/{code}                       → 204
+GET    /v1/links/{code}/stats                 → 200 {clicks}
+GET    /{code}                                → 302 Location: long_url
+                                                404 if unknown/deleted</code></pre>
+<p>Creation takes an <code>Idempotency-Key</code> header (<code>backend/</code>), so a client retry after a timeout doesn't mint two codes. The redirect uses <strong>302</strong>; step 6 explains why.</p>
+</details>
+
+<h3>Step 4 · Data model</h3>
+<p>What do you store, what is the key, and what kind of database fits the access pattern?</p>
+<details>
+<summary>Model answer</summary>
+<p>One main table: <code>links(code PK, long_url, owner_id, created_at, deleted_at)</code>. Every hot-path query is a <strong>point lookup by code</strong>: no joins, no range scans. That is the signature of a key-value workload. Postgres sharded by <code>hash(code)</code> works (you know it), and a managed key-value store such as DynamoDB is what many real systems use for exactly this shape. Pick one and say why; "Postgres, because the team knows it, partitioned by hash of the code" is a defensible answer.</p>
+<p>Clicks go in a separate append-only stream (a Kafka topic, bridging <code>dataeng/</code>), aggregated later into counts. Never <code>UPDATE links SET clicks = clicks + 1</code> on the hot path: 35k writes/s onto hot rows is a self-inflicted bottleneck.</p>
+</details>
+
+<h3>Step 5 · High-level design</h3>
+<p>Draw the boxes and the path of a create and a redirect.</p>
+<details>
+<summary>Model answer</summary>
+<pre><code>            ┌─────┐   ┌────────┐   ┌──────────────┐
+ client ───►│ CDN │──►│  L7 LB │──►│ app servers  │ (stateless)
+            └─────┘   └────────┘   └──┬────────┬──┘
+                                       │hit     │miss
+                                  ┌────▼───┐  ┌─▼───────────┐
+                                  │ Redis  │  │ links store │ (sharded)
+                                  └────────┘  └─────────────┘
+ redirect ─► also emits click event ─► Kafka ─► counts
+ create   ─► ID allocator ─► code ─► links store</code></pre>
+<p><strong>Redirect path:</strong> CDN (if cacheable) → app server → Redis (cache-aside, Lesson 4) → store on a miss. <strong>Create path:</strong> app server gets a code from the ID scheme (step 6), writes the row, returns 201. The app tier is stateless, so it scales by adding instances behind the balancer (Lesson 3).</p>
+</details>
+
+<h3>Step 6 · Deep dive and trade-offs</h3>
+<p>Two decisions deserve the deep dive. <strong>(a)</strong> How do you generate a unique 7-character code at 3,500 writes/s from many app servers? <strong>(b)</strong> 301 or 302? Decide, then compare.</p>
+<details>
+<summary>Model answer</summary>
+<p><strong>(a) ID generation.</strong> Three options:</p>
+<ul>
+<li><strong>Random code + check.</strong> Pick 7 random base62 characters; insert; if the primary key rejects it (<dfn data-en="two different inputs producing the same identifier; with random codes it becomes likely as the keyspace fills, so inserts must detect it and retry" data-vn="giữ nguyên &quot;collision&quot; — hai input khác nhau ra cùng một mã">collision</dfn>), retry. Stateless and unguessable. With ~180B of 3.5T codes used after five years, about 5% of attempts collide at the end, so the retry cost is small. Needs a unique constraint checked in the store.</li>
+<li><strong>Hash and truncate.</strong> Hash the long URL, take 7 characters. Collisions are higher and need a retry scheme; and identical URLs map to the same code, which fights independent deletion.</li>
+<li><strong>Counter, in leased blocks.</strong> A counter is collision-free by construction, but one global counter row at 3,500 writes/s is a bottleneck and a single point of failure. Fix: <dfn data-en="each app server leases a block of IDs (say 10,000) from a central allocator and hands them out locally with no coordination, returning to the allocator only when the block is used up" data-vn="giữ nguyên &quot;range allocation&quot; — mỗi server mượn trước một khối ID rồi tự cấp phát, ít phải hỏi nơi tập trung">range allocation</dfn>: each server leases a block of 10,000 from a small allocator (a Postgres sequence or a ZooKeeper-style service), and hands them out locally. At 1,160 writes/s the whole fleet touches the allocator about once every nine seconds. A crashed server wastes its unused block, which is harmless with 3.5T codes.</li>
+</ul>
+<p>The catch with counters: base62 of 1, 2, 3… is guessable, so an attacker can walk every link (an <dfn data-en="trying sequential or guessable identifiers to discover resources that were never shared; defended by making IDs unpredictable" data-vn="giữ nguyên &quot;enumeration attack&quot; — dò lần lượt các ID đoán được để lộ tài nguyên">enumeration attack</dfn>). Scramble the counter with a reversible permutation (multiply by a large odd constant modulo 62<sup>7</sup>) before encoding. My pick: <strong>leased counter blocks plus a scramble</strong>, because it has no collisions and no retry loop; random-plus-check is the simpler acceptable answer if I run short of time.</p>
+<p><strong>(b) 301 vs 302.</strong> A <dfn data-en="HTTP status telling clients the move is permanent; browsers and CDNs may cache it indefinitely and never ask your server again" data-vn="giữ nguyên &quot;301&quot; — redirect vĩnh viễn, trình duyệt có thể cache mãi mãi">301 permanent redirect</dfn> is cached by browsers, so repeat visits skip your servers: lower load and latency. But you lose the click events (a cached redirect never reaches you) and you cannot make a deleted link stop working for anyone who already cached it, which breaks the 60-second delete requirement. A <dfn data-en="HTTP status telling clients the move is temporary; clients ask the server again each time, so every click is visible and the target can change or be deleted" data-vn="giữ nguyên &quot;302&quot; — redirect tạm thời, client hỏi lại server mỗi lần">302 temporary redirect</dfn> keeps every click flowing through you and makes deletion enforceable. Choose <strong>302</strong>, and recover most of the load saving with a short shared cache: <code>Cache-Control: public, max-age=60</code> lets the CDN absorb viral links (Lesson 4's outermost layer), and 60 s matches the delete requirement. State the trade: up to 60 s of stale redirect after delete, and click counts at the CDN are undercounted unless the edge logs are used.</p>
+<p><strong>Other things to name if time allows:</strong> negative caching for unknown codes, deletion implemented as a <code>deleted_at</code> soft delete plus a cache key delete, rate limiting on creation (Lesson 9), and replication of the store for availability (Lessons 6–7).</p>
+</details>
+
+<h2>5 · Trade-off table: code generation</h2>
+<div class="cmp-wrap">
+<table class="cmp">
+<thead><tr><th>Option</th><th>Choose it when</th><th>What it costs</th></tr></thead>
+<tbody>
+<tr><th>Random + check</th><td>you want stateless servers and unguessable codes</td><td>retry on collision; needs a unique constraint in the store</td></tr>
+<tr><th>Hash + truncate</th><td>identical URLs should share a code</td><td>more collisions; hard to delete one owner's link alone</td></tr>
+<tr><th>Counter, leased blocks</th><td>you want zero collisions at high write rates</td><td>an allocator to run; guessable unless scrambled</td></tr>
+<tr><th>301 redirect</th><td>links never change and you don't need click data</td><td>no click visibility; cannot revoke cached redirects</td></tr>
+<tr><th>302 redirect</th><td>you need analytics, edits or deletion</td><td>every click costs a request; mitigate with a short CDN max-age</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2>Check yourself</h2>
+<p>Answer from memory. Retrieval is the point.</p>
+<div class="quiz">
+  <div class="q" data-why="A 302 is temporary, so clients ask your server on every click. That keeps click counting and deletion enforceable. A 301 may be cached by browsers forever.">
+    <p class="stem">Which redirect keeps every click reaching your servers?</p>
+    <button class="opt" data-ok>302 temporary redirect</button>
+    <button class="opt">301 permanent redirect</button>
+    <button class="opt">Neither affects it</button>
+  </div>
+  <div class="q" data-why="Each server leases a block of IDs from a small allocator and hands them out locally, so there is no round trip per write and no single hot counter row.">
+    <p class="stem">How do many servers hand out counter IDs cheaply?</p>
+    <button class="opt" data-ok>Lease blocks of IDs</button>
+    <button class="opt">Lock one counter row</button>
+    <button class="opt">Hash the clock time</button>
+  </div>
+  <div class="q" data-why="100,000,000 ÷ 86,400 ≈ 1,160 writes per second on average, so about 1,200.">
+    <p class="stem">100M new links a day is about how many writes per second on average?</p>
+    <button class="opt" data-ok>About 1,200 writes/s</button>
+    <button class="opt">About 12,000 writes/s</button>
+    <button class="opt">About 120 writes/s</button>
+  </div>
+  <div class="q" data-why="Encoding 1, 2, 3 in base62 gives neighbouring codes, so anyone can walk through every link. Scramble the counter with a reversible permutation first.">
+    <p class="stem">What is the downside of plainly encoding a sequential counter?</p>
+    <button class="opt" data-ok>Codes are easily guessable</button>
+    <button class="opt">Collisions become very likely</button>
+    <button class="opt">Codes grow too long</button>
+  </div>
+  <div class="q" data-why="62^7 is about 3.5 trillion, roughly 19 times the ~180 billion links created over five years.">
+    <p class="stem">Seven base62 characters give roughly how many codes?</p>
+    <button class="opt" data-ok>About 3.5 trillion</button>
+    <button class="opt">About 3.5 billion</button>
+    <button class="opt">About 35 million</button>
+  </div>
+</div>
+
+<div class="interview">
+<p><strong>Say it out loud (2 minutes): "Design a URL shortener. Walk me through how you generate the short code and what the redirect returns."</strong> Key points to hit: state the scale first (1,160 writes/s, 35k reads/s peak, ~90 TB over five years); seven base62 characters and why; pick a generation scheme and name its failure mode; 302 with a short max-age and why not 301; reads served by cache-aside plus CDN; point-lookup workload so a sharded or key-value store.</p>
+<details>
+<summary>Model answer</summary>
+<p><em>"At 100M links a day that's about 1,160 writes a second and ten times that in reads, so 35,000 reads/s at peak, and around 90 TB over five years. Reads are the volume problem, so redirects go CDN, then Redis with cache-aside, then the store. The store is a point lookup by code, so I'd shard by hash of the code. For codes I need about 180 billion over five years, so seven base62 characters, 3.5 trillion, is enough. I'd generate them from a counter that each app server leases in blocks of 10,000, so there are no collisions and no per-write coordination, then scramble the counter so codes aren't guessable. The redirect is a 302, not a 301: I need every click to reach me for counts, and I need deletes to take effect, and a 301 gets cached forever in browsers. I'd add a 60-second max-age so the CDN absorbs viral links, which also matches the one-minute delete requirement."</em></p>
+</details>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> Alex Xu, <em>System Design Interview, Vol. 1</em> (RESOURCES.md), the "Design a URL Shortener" chapter, about 15 pages. Read its 301-vs-302 and hash-versus-base-62 sections after you've written your own answer, and compare. For the ID-allocation idea more broadly, the Amazon Builders' Library has good material on avoiding coordination in hot paths.</p>
+
+<p class="next">New terms today are added to the <a href="../reference/glossary.html">glossary</a>.<br>
+<strong>Next lesson (Fri 18 Dec):</strong> replication I — leader–follower: sync vs async, failover, and the three anomalies replication lag causes. This is where "add replicas" stops being free.<br><br>
+💬 Anything unclear — the ID schemes, 301 vs 302, or the estimates? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

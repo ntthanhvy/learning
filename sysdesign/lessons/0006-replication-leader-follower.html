@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 6 · Replication I: leader–follower</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">System Design · Lesson 6 · Concept · ~30–40 min · 18 Dec 2026</p>
+<h1>Replication I: leader–follower, and where "just add replicas" stops being free</h1>
+<p class="byline">Lessons 4 and 5 said "replicate the store for availability" and moved on. Today we open that box: what a replica promises, what it quietly doesn't, and the three bugs users will report.</p>
+
+<div class="callout"><strong>The win today:</strong> you can explain sync vs async replication, walk through a failover and what can go wrong, and name the three replication-lag anomalies (read-your-writes, monotonic reads, consistent prefix) with a fix for each.</div>
+
+<h2>Recall: Lessons 4 and 5</h2>
+<p>No scrolling back.</p>
+<div class="quiz">
+  <div class="q" data-why="Cache-aside means the application checks the cache, and on a miss reads the database and fills the cache itself.">
+    <p class="stem">In cache-aside, who fills the cache on a miss?</p>
+    <button class="opt" data-ok>The application itself</button>
+    <button class="opt">The database itself</button>
+    <button class="opt">The CDN edge</button>
+  </div>
+  <div class="q" data-why="At 35k writes/s, an UPDATE clicks = clicks + 1 on hot rows serialises on row locks. An append-only click stream avoids that.">
+    <p class="stem">Why not increment a click counter row per redirect?</p>
+    <button class="opt" data-ok>Hot rows throttle writes</button>
+    <button class="opt">Clicks need strong consistency</button>
+    <button class="opt">Postgres forbids counter updates</button>
+  </div>
+</div>
+
+<h2>1 · The concept</h2>
+<p><dfn data-en="keeping a copy of the same data on several machines, so the system survives a machine dying and can serve more reads" data-vn="sao chép dữ liệu — giữ cùng một dữ liệu trên nhiều máy để chịu lỗi và tăng khả năng đọc">Replication</dfn> keeps copies of the same data on several machines. Three reasons: survive a machine dying (availability), put data near users (latency), and serve more reads than one machine can (throughput). Copying static data is easy. The hard part is keeping copies in step while writes keep arriving.</p>
+<p>The simplest scheme, and the one behind Postgres streaming replication and SQL Server availability groups, is <dfn data-en="one node, the leader, accepts all writes and ships its change log to followers; followers apply the log in order and serve reads only" data-vn="một node leader nhận mọi lệnh ghi rồi gửi log thay đổi cho các follower; follower chỉ phục vụ đọc">leader–follower replication</dfn> (also called primary–replica). Writes go to one place, so there is one order of changes and no write conflicts. That is the whole appeal.</p>
+
+<pre><code>              writes                 replication log (WAL)
+ clients ───────────────► ┌────────┐ ──────────┬──────────┐
+                          │ LEADER │           │          │
+                          └────────┘      ┌────▼───┐  ┌───▼────┐
+ clients ◄── reads ───────────────────────│FOLLOWER│  │FOLLOWER│
+                                          └────────┘  └────────┘
+        followers lag the leader: ms normally, seconds or more under load</code></pre>
+
+<h3>Synchronous vs asynchronous</h3>
+<p>When does the leader tell the client "committed"? With <dfn data-en="the leader waits until a follower confirms it stored the write before acknowledging the client; no acknowledged write can be lost if the leader dies, but a slow or dead follower stalls writes" data-vn="leader đợi follower xác nhận đã lưu rồi mới trả OK cho client; không mất ghi đã xác nhận nhưng follower chậm làm chậm mọi lệnh ghi">synchronous replication</dfn> it waits for the follower. With <dfn data-en="the leader acknowledges the client as soon as it has written locally and ships the log afterwards; fast, but if the leader dies before shipping, acknowledged writes are lost" data-vn="leader trả OK ngay khi ghi xong cục bộ rồi mới gửi log; nhanh nhưng leader chết trước khi gửi thì mất dữ liệu đã xác nhận">asynchronous replication</dfn> it does not. Async is fast and the default in most databases, but a crash can lose writes the client was told succeeded.</p>
+<p>Making <em>every</em> follower synchronous is fragile: one slow node stalls all writes. The usual compromise is <dfn data-en="one follower is synchronous and the rest asynchronous; if the synchronous one falls behind, another is promoted to synchronous, so there are always at least two up-to-date copies" data-vn="một follower đồng bộ, các follower còn lại bất đồng bộ; luôn có ít nhất hai bản cập nhật">semi-synchronous replication</dfn>. In Postgres that is <code>synchronous_standby_names</code> naming one standby (or <code>ANY 1 (…)</code>).</p>
+
+<h3>Failover</h3>
+<p>When the leader dies, a follower must be promoted: <dfn data-en="promoting a follower to leader when the old leader fails, and redirecting clients and other followers to it" data-vn="chuyển đổi dự phòng — nâng một follower lên làm leader khi leader cũ chết và chuyển client sang đó">failover</dfn>. Steps: detect the failure (a timeout; Lesson 11 shows why this is genuinely hard), choose the most up-to-date follower, reconfigure clients, and make the old leader step down if it returns. Each step can go wrong:</p>
+<ul>
+<li><strong>Lost writes.</strong> With async replication the new leader may be missing the last few writes. If the old leader rejoins, those writes conflict with the new history and are usually discarded.</li>
+<li><strong>Reused identifiers.</strong> A lagging follower promoted to leader can reuse an auto-increment ID the old leader already handed out. If a cache or another system saw that ID, one ID now means two things.</li>
+<li><dfn data-en="two nodes both believe they are the leader and both accept writes, so the data diverges; the classic failover disaster" data-vn="hai node cùng tin mình là leader và cùng nhận ghi nên dữ liệu bị tách đôi">Split brain</dfn>. The old leader was only slow, not dead. Now there are two leaders. Preventing this needs a trustworthy way to agree on who leads (consensus, Lesson 15) and a way to cut the old one off.</li>
+<li><strong>Wrong timeout.</strong> Too short and a GC pause or load spike triggers a needless failover that itself adds load. Too long and the outage lasts longer.</li>
+</ul>
+
+<h2>2 · Replication lag and its three anomalies</h2>
+<p>Followers are always some distance behind: <dfn data-en="the delay between a write being applied on the leader and being visible on a follower" data-vn="độ trễ nhân bản — khoảng thời gian từ khi ghi xong trên leader đến khi follower thấy được">replication lag</dfn>. Normally milliseconds; during a network issue or a heavy batch, seconds or minutes. A system that reads from followers is <dfn data-en="the guarantee that followers will converge to the leader's state if writes stop, but with no promise about how long that takes or what a reader sees meanwhile" data-vn="nhất quán sau cùng — nếu ngừng ghi thì các bản sao sẽ hội tụ, nhưng không hứa bao lâu và trong lúc đó đọc ra gì">eventually consistent</dfn>, and "eventually" is the whole problem. Three bugs follow, each with a user-visible story.</p>
+
+<h3>Anomaly 1 · read-your-writes</h3>
+<p>A user posts a comment (to the leader), the page reloads (reads a lagging follower), and the comment is gone. They post it again. The guarantee they expect is <dfn data-en="after a user writes something, their own later reads always see it, even if other users' writes are not yet visible" data-vn="đọc được dữ liệu mình vừa ghi — sau khi ghi, chính user đó luôn thấy ngay">read-your-writes consistency</dfn>. Fixes: read things the user may have modified from the leader (their own profile, the thread they just posted in); or for a short window after a write (say one minute, longer than typical lag) send that user's reads to the leader; or have the client carry the log position of its last write and read only from a follower that has reached it.</p>
+
+<h3>Anomaly 2 · monotonic reads</h3>
+<p>A user refreshes twice. The first read hits a fast follower and shows the new comment; the second hits a slow one and the comment disappears: time moving backwards. <dfn data-en="a reader never sees data older than what they have already seen; successive reads do not go backwards in time" data-vn="đọc đơn điệu — lần đọc sau không bao giờ cũ hơn lần đọc trước">Monotonic reads</dfn> is the guarantee against that. The usual fix is to pin each user to one replica, for example by hashing the user ID. If that replica fails, the user moves and may see time jump back once.</p>
+
+<h3>Anomaly 3 · consistent prefix</h3>
+<p>Two writes happen in order: Alice asks "how far ahead can you see?", then Bob answers "about ten seconds." An observer reading followers of different partitions may see the answer before the question. <dfn data-en="readers see writes in the order they happened; if one write causally follows another, nobody sees the second without the first" data-vn="đọc theo tiền tố nhất quán — nếu ghi B xảy ra sau A thì không ai thấy B mà chưa thấy A">Consistent prefix reads</dfn> guarantee causal order is preserved. Within one leader's log it holds automatically, since the log is ordered. It breaks once data is split across partitions (Lesson 8) that replicate independently. The fix is to keep causally related writes in the same partition, or to track causality explicitly (Lesson 11).</p>
+
+<div class="callout"><strong>The honest summary:</strong> async leader–follower gives you cheap read scaling and cheap durability, and in return every read that touches a follower can be stale. The three anomalies are the three ways staleness shows up to a human. Solve them per feature, not globally: most of your reads genuinely don't care.</div>
+
+<h2>3 · Where you've already met this</h2>
+<p>Any managed Postgres "read replica" (Azure Database for PostgreSQL, RDS) is async leader–follower; "my report doesn't show the order I just made" is anomaly 1. In the work .NET stack, EF Core with a primary and a read-only connection is the same split. Kafka partitions (<code>dataeng/</code>) are leader–follower per partition: producers write to the partition leader, and <code>acks=all</code> with <code>min.insync.replicas</code> is the semi-synchronous knob. linkshort's redirect path (Lesson 5) can read followers happily: a link created one second ago being a 404 for a moment is tolerable if you route the creator to the leader.</p>
+
+<h2>4 · Trade-off table</h2>
+<div class="cmp-wrap">
+<table class="cmp">
+<thead><tr><th>Option</th><th>Choose it when</th><th>What it costs</th></tr></thead>
+<tbody>
+<tr><th>Asynchronous</th><td>write latency matters and a few lost writes on failover are tolerable</td><td>acknowledged writes can vanish; followers serve stale reads</td></tr>
+<tr><th>Fully synchronous</th><td>you cannot lose an acknowledged write and have one or two followers</td><td>write latency is the slowest follower; one dead follower blocks writes</td></tr>
+<tr><th>Semi-synchronous</th><td>you want no data loss on a single failure without blocking on every follower</td><td>extra round trip per commit; still async to the rest</td></tr>
+<tr><th>Read from leader</th><td>the data was just written by this user, or staleness is unacceptable</td><td>no read scaling for these reads; leader load</td></tr>
+<tr><th>Read from followers</th><td>dashboards, search, anything tolerant of seconds of lag</td><td>read-your-writes and monotonic-read bugs unless you handle them</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2>5 · Design exercise</h2>
+<p><strong>Prompt.</strong> Your food-delivery service stores orders in one Postgres primary with two async read replicas, one in the same region and one in another. Peak is 5,000 order writes/s and 40,000 reads/s. Support reports: (a) customers place an order, the app shows "no active orders", and they place it again; (b) a courier sees an order's status flip "delivered", then back to "out for delivery", on successive refreshes; (c) after a primary crash last month, 3 seconds of orders were missing, and finance wants that to be zero. Name the anomaly behind (a) and (b) and fix each, then decide the replication mode for (c) including its cost. Try it on paper first.</p>
+<details>
+<summary>Model answer</summary>
+<p><strong>(a) Read-your-writes violation.</strong> The write hit the primary; the "my orders" read hit a lagging replica. Fix: after a customer places an order, route <em>that customer's</em> "my orders" reads to the primary for the next ~60 seconds (carry a "wrote at" timestamp in the session), or return the new order in the write response and render it locally. Do not send all reads to the primary: 40,000 reads/s is why replicas exist, and only the few users who just wrote need it.</p>
+<p><strong>(b) Monotonic-reads violation.</strong> Successive refreshes land on different replicas with different lag. Fix: pin each courier session to one replica (hash of courier ID). If that replica dies, accept a one-off backwards step, or fall back to the primary for that courier for a minute.</p>
+<p><strong>(c) Make one replica synchronous.</strong> Three seconds lost means async replication with the primary dying before shipping its log. Use semi-synchronous: <code>synchronous_standby_names = 'ANY 1 (replica_a, replica_b)'</code> gives a quorum, so one dead replica doesn't block commits. Cost: each commit waits a network round trip to a replica, a few ms in the same region. Avoid making the cross-region replica the one you wait for, because that adds tens of ms to every order at 5,000/s. Keep the cross-region replica async: it is for disaster recovery and reads, and you accept a small data-loss window there.</p>
+<p><strong>Also say:</strong> failover needs a consensus-backed tool (Patroni with etcd, or the managed service's failover), not a script with a timeout, to avoid split brain; and alert on replication lag, because every one of these anomalies gets worse as it grows.</p>
+</details>
+
+<h2>Check yourself</h2>
+<p>Answer from memory. Retrieval is the point.</p>
+<div class="quiz">
+  <div class="q" data-why="With asynchronous replication the leader acknowledges before shipping the log. If it dies in between, acknowledged writes are lost.">
+    <p class="stem">Which mode can lose acknowledged writes on leader failure?</p>
+    <button class="opt" data-ok>Asynchronous replication</button>
+    <button class="opt">Synchronous replication</button>
+    <button class="opt">Quorum replication</button>
+  </div>
+  <div class="q" data-why="The comment was written to the leader but the reload read a lagging follower, so the user did not see their own write.">
+    <p class="stem">A user posts, reloads, and their post vanishes. Which anomaly?</p>
+    <button class="opt" data-ok>Read-your-writes violation</button>
+    <button class="opt">Monotonic reads violation</button>
+    <button class="opt">Consistent prefix violation</button>
+  </div>
+  <div class="q" data-why="Reading data the user just changed from the leader guarantees it is current. Followers may lag behind.">
+    <p class="stem">Simplest way to guarantee read-your-writes for fresh changes?</p>
+    <button class="opt" data-ok>Read from the leader</button>
+    <button class="opt">Read from any follower</button>
+    <button class="opt">Read from nearest replica</button>
+  </div>
+  <div class="q" data-why="Split brain means two nodes both act as leader and accept writes, so the data diverges and cannot simply be merged.">
+    <p class="stem">Why is split brain dangerous after failover?</p>
+    <button class="opt" data-ok>Two leaders accept writes</button>
+    <button class="opt">Zero leaders accept writes</button>
+    <button class="opt">Followers stop replicating data</button>
+  </div>
+  <div class="q" data-why="Pinning a user to one replica means successive reads see a single replica's timeline, which only moves forward.">
+    <p class="stem">What usually fixes monotonic-read anomalies?</p>
+    <button class="opt" data-ok>Pinning each user to one replica</button>
+    <button class="opt">Adding more followers for each leader</button>
+    <button class="opt">Switching all replicas over to synchronous</button>
+  </div>
+</div>
+
+<div class="interview">
+<p><strong>Say it out loud (2 minutes): "We added read replicas and now users report missing data right after they save. What is happening and how do you fix it?"</strong> Key points to hit: replicas are asynchronous so they lag; the write went to the leader and the read to a stale follower, which is read-your-writes; fixes are leader reads for recently written data, a time window after a write, or tracking log position; mention monotonic reads and pinning; don't send everything to the leader or you lose the scaling; add lag monitoring.</p>
+<details>
+<summary>Model answer</summary>
+<p><em>"Replication to read replicas is asynchronous, so a replica can be seconds behind the leader. The user's save goes to the leader, and the next page load reads a replica that hasn't applied it yet, so they don't see their own write. That's a read-your-writes violation. I wouldn't send all reads back to the leader, because that throws away the scaling the replicas gave us. Instead, for data the user just changed, I'd read from the leader for a minute or so after their write, or return the saved object in the write response and render it directly. If they also see data jump backwards between refreshes, that's monotonic reads, and I'd pin each user to one replica. Underneath, I'd alert on replication lag, because all of these get worse as lag grows, and I'd treat anything where staleness is truly unacceptable, like a payment balance check, as leader-only."</em></p>
+</details>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> Kleppmann, <em>Designing Data-Intensive Applications</em> (RESOURCES.md), the Replication chapter: "Leaders and Followers" and "Problems with Replication Lag" (Ch. 5 in the 1st edition). The three anomalies here use his names and examples. Optional: Jepsen's consistency map for the formal names of these guarantees.</p>
+
+<p class="next">New terms today are added to the <a href="../reference/glossary.html">glossary</a>.<br>
+<strong>Next lesson (Mon 21 Dec):</strong> replication II — multi-leader and leaderless: write conflicts, why last-write-wins loses data, and quorums (R + W &gt; N).<br><br>
+💬 Anything unclear — failover, the three anomalies, or semi-synchronous? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

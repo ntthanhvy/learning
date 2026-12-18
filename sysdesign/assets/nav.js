@@ -15,6 +15,7 @@
     { n: 3, date: "2026-12-11", title: "Scaling the stateless tier", file: "lessons/0003-scaling-the-stateless-tier.html" },
     { n: 4, date: "2026-12-14", title: "Caching at scale", file: "lessons/0004-caching-at-scale.html" },
     { n: 5, date: "2026-12-16", title: "Design exercise: URL shortener", file: "lessons/0005-design-url-shortener.html" },
+    { n: 6, date: "2026-12-18", title: "Replication I: leader–follower", file: "lessons/0006-replication-leader-follower.html" },
   ];
 
   const REFS = [

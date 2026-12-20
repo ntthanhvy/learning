@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 130 · tomllib: reading TOML config files</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">Python Intensive · Lesson 130 · ~20 min · 20 Dec 2026</p>
+<h1><code>tomllib</code>: reading TOML config files</h1>
+<p class="byline">Day 130 is fresh day 3 of the Days 128-130 cycle. Since Day 10 you have been editing <code>pyproject.toml</code>, and Day 10's own practice file already parsed one with <code>tomllib</code> without a lesson of its own. Today closes that gap: <code>tomllib</code> is the standard-library parser for TOML, the config format Python tooling settled on.</p>
+
+<div class="callout"><strong>Bridge from <code>configparser</code> (Day 74):</strong> <code>configparser</code> reads INI files, where every value comes back as a string until you convert it. TOML carries real types in the file itself — numbers, booleans, dates, lists, nested tables — so <code>tomllib</code> hands you a ready-made nested <code>dict</code> with no conversion step.</div>
+
+<h2>1 · Two entry points: <code>loads()</code> and <code>load()</code></h2>
+<pre><code><span class="kw">import</span> tomllib
+
+cfg = tomllib.loads(<span class="str">"""
+title = "report"
+retries = 3
+ratio = 1.5
+debug = true
+when = 2026-12-20
+tags = [1, 2]
+
+[db]
+host = "h"
+port = 5432
+
+[[srv]]
+name = "a"
+[[srv]]
+name = "b"
+"""</span>)
+<span class="cm"># confirmed live: {'title': 'report', 'retries': 3, 'ratio': 1.5, 'debug': True,
+#   'when': datetime.date(2026, 12, 20), 'tags': [1, 2],
+#   'db': {'host': 'h', 'port': 5432}, 'srv': [{'name': 'a'}, {'name': 'b'}]}</span></code></pre>
+<p><dfn data-en="tomllib.loads(text) parses a string of TOML into a plain nested dict, and tomllib.load(file) does the same from a file object opened in binary mode ('rb') -- confirmed live on Python 3.14, TOML integers, floats, booleans, and lists come back as real int, float, bool, and list values, with no string conversion step" data-vn="giữ nguyên &quot;tomllib.loads()&quot;/&quot;load()&quot; — parse chuỗi TOML (loads) hoặc file mở dạng binary 'rb' (load) thành dict lồng nhau; xác nhận trực tiếp trên Python 3.14: int, float, bool, list ra đúng kiểu, không cần convert từ string"><code>tomllib.loads()</code> / <code>tomllib.load()</code></dfn> are the whole read API: <code>loads</code> takes a string, <code>load</code> takes a file object. Notice the types: <code>3</code> is an <code>int</code>, <code>true</code> is <code>True</code>, and the bare date <code>2026-12-20</code> became a real <code>datetime.date</code> — Day 8's <code>datetime</code> type, not a string.</p>
+
+<p>Two TOML shapes map onto Python containers worth recognising: a <code>[db]</code> header becomes a nested dict under the key <code>"db"</code>, and a repeated <code>[[srv]]</code> header becomes a <em>list of dicts</em> under <code>"srv"</code> — the form <code>pyproject.toml</code> uses for lists of entries.</p>
+
+<h2>2 · Binary mode, on purpose</h2>
+<pre><code><span class="kw">with</span> <span class="kw">open</span>(<span class="str">"pyproject.toml"</span>, <span class="str">"rb"</span>) <span class="kw">as</span> f:
+    data = tomllib.load(f)
+
+<span class="kw">with</span> <span class="kw">open</span>(<span class="str">"pyproject.toml"</span>, <span class="str">"r"</span>) <span class="kw">as</span> f:
+    tomllib.load(f)
+<span class="cm"># confirmed live: TypeError: File must be opened in binary mode,
+#   e.g. use `open('foo.toml', 'rb')`</span></code></pre>
+<p><dfn data-en="tomllib.load() requires a file opened in binary mode ('rb') and raises TypeError for a text-mode file -- confirmed live; TOML is defined as UTF-8, so the parser decodes the bytes itself instead of trusting whatever default encoding a text-mode open() would have picked" data-vn="giữ nguyên &quot;rb&quot; cho tomllib.load() — file phải mở binary, mở text mode raise TypeError (xác nhận trực tiếp); TOML luôn là UTF-8 nên parser tự decode bytes thay vì tin encoding mặc định của open() text mode"><code>"rb"</code> is mandatory</dfn> for <code>load()</code>. This is the one thing people trip on: unlike <code>json.load()</code> from Day 6, passing a text-mode file raises <code>TypeError</code>. The reason is that TOML is always UTF-8, so the parser decodes the bytes itself rather than trusting your platform's default encoding. <code>Path.read_bytes()</code> followed by <code>tomllib.loads(raw.decode())</code> also works, but <code>open(..., "rb")</code> is the idiom.</p>
+
+<h2>3 · Bad input: <code>TOMLDecodeError</code></h2>
+<pre><code><span class="kw">try</span>:
+    tomllib.loads(<span class="str">"a = 1\na = 2"</span>)
+<span class="kw">except</span> tomllib.TOMLDecodeError <span class="kw">as</span> e:
+    <span class="kw">print</span>(e)   <span class="cm"># confirmed live: Cannot overwrite a value (at end of document)</span>
+tomllib.loads(<span class="str">"a ="</span>)  <span class="cm"># confirmed live: TOMLDecodeError: Invalid value (at end of document)</span></code></pre>
+<p><dfn data-en="tomllib.TOMLDecodeError is the exception raised for any malformed TOML -- confirmed live, a missing value ('a =') raised 'Invalid value' and defining the same key twice raised 'Cannot overwrite a value', both with a position in the message; it subclasses ValueError so a broad except ValueError also catches it" data-vn="giữ nguyên &quot;TOMLDecodeError&quot; — exception cho TOML sai cú pháp; xác nhận trực tiếp: thiếu value ('a =') ra 'Invalid value', khai báo trùng key ra 'Cannot overwrite a value', kèm vị trí lỗi; là subclass của ValueError nên except ValueError cũng bắt được"><code>TOMLDecodeError</code></dfn> is the one exception to catch for bad config, and it subclasses <code>ValueError</code>. Duplicate keys are an error, not "last one wins" — the same strictness you saw with <code>json</code> being quietly lenient is deliberately not copied here.</p>
+
+<h2>4 · What <code>tomllib</code> does not do</h2>
+<p>There is no <code>tomllib.dump()</code> or <code>dumps()</code> — confirmed live, <code>hasattr(tomllib, "dumps")</code> is <code>False</code>. The standard library is <em>read-only</em> for TOML by design; writing needs a third-party package such as <code>tomli-w</code>. One hook is worth knowing: <dfn data-en="the parse_float argument to tomllib.loads()/load() takes a callable used to build every float value instead of the built-in float -- confirmed live, parse_float=decimal.Decimal turned 'x = 1.1' into Decimal('1.1') with no binary rounding, useful for money values in config" data-vn="giữ nguyên &quot;parse_float=&quot; — tham số nhận callable để tạo mọi giá trị float thay cho float mặc định; xác nhận trực tiếp parse_float=decimal.Decimal biến 'x = 1.1' thành Decimal('1.1') không dính sai số nhị phân, hữu ích cho tiền trong config"><code>parse_float=</code></dfn> lets you pass <code>decimal.Decimal</code> so <code>1.1</code> parses to <code>Decimal('1.1')</code> instead of a binary float.</p>
+
+<div class="callout"><strong>Where pandas/NumPy go from here:</strong> neither reads TOML; configuration for a data job is plain Python's job, so a pipeline loads its settings with <code>tomllib</code> and then hands the values on. Not covered further here, per <code>MISSION.md</code>.</div>
+
+<h2>Try it — self-checking practice (~20 min)</h2>
+<p>Open <code>practice/130_tomllib_reading_toml_config.py</code>, follow the TODOs, and re-run until every check prints ✓:</p>
+<pre><code>cd ~/learning/python &amp;&amp; uv run python3 practice/130_tomllib_reading_toml_config.py</code></pre>
+<p>Standard library only. Exercises: parsing a TOML string and pulling a nested value, loading a file in binary mode, and turning bad TOML into a friendly <code>None</code> instead of a crash.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory — no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="TOML is always UTF-8, so tomllib.load() wants raw bytes and decodes them itself. A text-mode file raises TypeError, confirmed live.">
+    <p class="stem">How must a file be opened for <code>tomllib.load()</code>?</p>
+    <button class="opt" data-ok>binary mode, with the "rb" mode string</button>
+    <button class="opt">text mode, with the "r" mode string</button>
+    <button class="opt">either mode works, because both are accepted</button>
+  </div>
+  <div class="q" data-why="A repeated [[srv]] header builds a list of dicts under the key 'srv', one dict per header. A single [db] header builds one nested dict instead.">
+    <p class="stem">What does a repeated <code>[[srv]]</code> header produce in the parsed result?</p>
+    <button class="opt" data-ok>a list holding one dict per header</button>
+    <button class="opt">a single dict with duplicate keys merged</button>
+    <button class="opt">a TOMLDecodeError raised for repeating a header</button>
+  </div>
+  <div class="q" data-why="tomllib is read-only by design: confirmed live, it has no dumps or dump. Writing TOML needs a third-party package like tomli-w.">
+    <p class="stem">Which statement about writing TOML is true on Python 3.14?</p>
+    <button class="opt" data-ok>the standard library only reads, third-party packages do writing</button>
+    <button class="opt">tomllib.dumps() writes a dict back out as text</button>
+    <button class="opt">tomllib.dump() writes a dict to a binary file</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> the standard library's <a href="https://docs.python.org/3/library/tomllib.html"><code>tomllib</code></a> docs — short, with the full TOML-to-Python type conversion table and the <code>parse_float</code> note. The format itself is specified at <a href="https://toml.io">toml.io</a>.</p>
+
+<p class="next">New terms today are in the <a href="../reference/glossary.html#day130">glossary</a> under Day 130.<br>
+Cadence note: Day 131 is the next review day, spanning Days 128-130. Still-open zero-hit candidates for later fresh days: <code>fileinput</code>, <code>reprlib</code>, <code>keyword</code>. <code>tomllib</code> and <code>tarfile</code> are now closed; <code>textwrap</code> (Day 55) stays closed; <code>calendar</code>, <code>socket</code>, <code>selectors</code>, <code>sched</code>, <code>signal</code> remain ruled out.<br><br>
+💬 Anything unclear — why <code>"rb"</code>, or <code>[db]</code> vs <code>[[srv]]</code>? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

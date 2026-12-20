@@ -266,6 +266,8 @@
       file: "lessons/0128-platform-module.html" },
     { n: 129, date: "2026-12-06", title: "tarfile: reading and writing .tar archives",
       file: "lessons/0129-tarfile-tar-archives.html" },
+    { n: 130, date: "2026-12-20", title: "tomllib: reading TOML config files",
+      file: "lessons/0130-tomllib-reading-toml-config.html" },
   ];
 
   const REFS = [

@@ -14306,3 +14306,10 @@
   `data/practice/149_str_partition_rpartition.py`, and this file). The
   scratch directory `data/.scratch149/` was deleted after verification,
   never tracked by git.
+- 2026-12-20 generation (Lesson 150): cadence-due (14-day). Picked
+  `str.translate()` + `str.swapcase()` (both re-confirmed zero-hit gaps).
+  Probed on pandas 3.1.2: None in a maketrans dict deletes; a dict with
+  plain string keys is a silent no-op. Practice
+  `150_str_translate_swapcase.py` verified (shipped all ✗, solved copy all
+  ✓, scratch dir deleted). DB read blocked in this run, so no outcome
+  data newer than Lesson 1. Next round needs its own fresh scan.

@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 150 · Series.str.translate() and swapcase(): character-level remapping in one pass, and the silent string-key trap</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">Data Wrangling · Lesson 150 · ~20 min · 20 Dec 2026</p>
+<h1>Series.str.translate() and swapcase(): character-level remapping in one pass, and the silent string-key trap</h1>
+<p class="byline">Lesson 149 left <code>str.translate()</code> and <code>str.swapcase()</code> as named candidates. Both are still zero-hit gaps across Lessons 1-149 (re-grepped today). Both ship together: <code>translate()</code> is the real cleaning tool, and <code>swapcase()</code> is the small sibling that shows the same per-character idea.</p>
+
+<h2>1 · translate(): many single-character edits in one pass</h2>
+<p>Chained <code>str.replace()</code> calls, one per character, work but get noisy. <dfn data-en="a Series.str method, str.translate(table), that remaps or deletes individual characters in every string in one pass, using a lookup table keyed by Unicode code point (an integer), not by the character itself" data-vn="giữ nguyên 'str.translate()' — ánh xạ hoặc xoá TỪNG KÝ TỰ trong mọi chuỗi chỉ trong một lượt, dùng bảng tra có khoá là code point Unicode (số nguyên), không phải chính ký tự">.str.translate(table)</dfn> does all of them at once. The table is built by <dfn data-en="the built-in str.maketrans(), a Python helper that builds the code-point lookup table that translate() needs, from either a dict or two equal-length strings" data-vn="giữ nguyên 'str.maketrans()' — hàm dựng sẵn của Python tạo bảng tra code point cho translate(), từ dict hoặc từ hai chuỗi cùng độ dài">str.maketrans()</dfn>:</p>
+<pre><code>s = pd.Series([<span class="str">"Hello-World"</span>, <span class="str">"a.b.c"</span>, <span class="kw">None</span>, <span class="str">"ÁBC"</span>])
+
+table = <span class="kw">str</span>.maketrans({<span class="str">"-"</span>: <span class="str">" "</span>, <span class="str">"."</span>: <span class="kw">None</span>})   <span class="cm"># "-" becomes a space, "." is deleted</span>
+s.str.translate(table).tolist()
+<span class="cm"># ['Hello World', 'abc', nan, 'ÁBC']   &lt;- confirmed (pandas 3.1.2): None maps to DELETE; missing value stays NaN</span>
+
+s.str.translate(<span class="kw">str</span>.maketrans(<span class="str">"abc"</span>, <span class="str">"xyz"</span>)).tolist()
+<span class="cm"># ['Hello-World', 'x.y.z', nan, 'ÁBC']   &lt;- confirmed: two-string form is a 1-to-1 character swap</span></code></pre>
+
+<h2>2 · The trap: a plain string key silently does nothing</h2>
+<p>A <code>translate()</code> table's keys are integer code points. Pass your own dict with a string key and nothing errors, and nothing happens either:</p>
+<pre><code>s.str.translate({<span class="str">"a"</span>: <span class="str">"X"</span>}).tolist()
+<span class="cm"># ['Hello-World', 'a.b.c', nan, 'ÁBC']   &lt;- confirmed: NO error, NO change -- the key "a" never matches</span>
+
+s.str.translate({<span class="kw">ord</span>(<span class="str">"a"</span>): <span class="str">"X"</span>}).tolist()
+<span class="cm"># ['Hello-World', 'X.b.c', nan, 'ÁBC']   &lt;- confirmed: ord("a") == 97 is the real key</span></code></pre>
+<div class="callout">
+<p><strong>Rule:</strong> build the table with <code>str.maketrans()</code> (it converts string keys to code points for you), or wrap keys in <code>ord()</code>. A hand-written dict with string keys is a silent no-op, the kind of bug a test on one row never shows.</p>
+</div>
+
+<h2>3 · translate() vs replace(): when each wins</h2>
+<p><code>translate()</code> only works on single characters (one code point to zero or more characters). It cannot match a multi-character substring like <code>"N/A"</code>. For that, use <code>str.replace(..., regex=False)</code>. Rule of thumb: stripping or swapping a <em>set of characters</em> (punctuation, separators, currency symbols) means <code>translate()</code>; replacing a <em>word or pattern</em> means <code>replace()</code>.</p>
+
+<h2>4 · swapcase(): flip each letter's case</h2>
+<p><dfn data-en="a Series.str method, str.swapcase(), that turns every uppercase letter lowercase and every lowercase letter uppercase, character by character, leaving non-letters untouched and keeping missing values as NaN" data-vn="giữ nguyên 'str.swapcase()' — đảo hoa/thường từng chữ cái: hoa thành thường, thường thành hoa; ký tự không phải chữ giữ nguyên, giá trị thiếu vẫn là NaN">.str.swapcase()</dfn> is rare in real pipelines (use <code>lower()</code> to normalize), but it shows up as a trivia question:</p>
+<pre><code>s.str.swapcase().tolist()
+<span class="cm"># ['hELLO-wORLD', 'A.B.C', nan, 'ábc']   &lt;- confirmed: accented letters flip too (Á becomes á)</span></code></pre>
+<p>Warning: <code>swapcase()</code> is <em>not</em> a safe toggle for every Unicode string (some characters change when case-mapped), so never use it as an "undo" in a pipeline. Normalize with <code>lower()</code> instead.</p>
+
+<div class="interview">
+<p><strong>Q: "A phone column has values like '(555) 123-4567'. Strip the punctuation without chaining four replace() calls."</strong> A strong answer, out loud: <em>"I'd build one table with str.maketrans, mapping each unwanted character to None, then call str.translate once. It's a single pass and the table is reusable. The catch I check for: the keys must be code points, which maketrans handles, otherwise it silently does nothing. If I need to remove a multi-character token I'd use replace instead, since translate only sees single characters. And if it's every non-digit, I'd go to str.replace with a regex like \D."</em></p>
+</div>
+
+<h2>Scope line</h2>
+<p>Covered: <code>translate()</code> with <code>maketrans</code> (dict and two-string forms, None as delete), the silent string-key trap, <code>translate()</code> vs <code>replace()</code>, and <code>swapcase()</code>. Not covered: <code>str.casefold()</code> and Unicode normalization.</p>
+
+<h2>Try it — self-checking practice (~20 min)</h2>
+<pre><code>cd ~/learning/data && uv run --with pandas python3 practice/150_str_translate_swapcase.py</code></pre>
+<p>Exercise 1: strip punctuation with one <code>translate()</code> table. Exercise 2: fix the silent string-key trap. Exercise 3: apply <code>swapcase()</code>.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory — no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="Confirmed directly: translate() keys are integer code points. A string key never matches, so pandas neither raises nor changes anything.">
+    <p class="stem">Confirmed directly, what does <code>s.str.translate({"a": "X"})</code> do?</p>
+    <button class="opt" data-ok>Nothing at all, silently, because keys must be code points</button>
+    <button class="opt">Replaces every letter a with X in each string</button>
+    <button class="opt">Raises a TypeError since the dict keys are strings</button>
+  </div>
+  <div class="q" data-why="Confirmed directly: mapping a character to None in a maketrans dict deletes that character from every string.">
+    <p class="stem">In a <code>str.maketrans()</code> dict, what does mapping a character to <code>None</code> do?</p>
+    <button class="opt" data-ok>Deletes that character from every string in the Series</button>
+    <button class="opt">Turns that whole string into NaN for the row</button>
+    <button class="opt">Leaves that character unchanged and skips the row</button>
+  </div>
+  <div class="q" data-why="translate() only sees single characters, so a multi-character token like N/A needs str.replace().">
+    <p class="stem">Which tool removes the multi-character token <code>"N/A"</code> from strings?</p>
+    <button class="opt" data-ok>str.replace with regex=False, since translate is single-character</button>
+    <button class="opt">str.translate with a maketrans key "N/A" mapped to None</button>
+    <button class="opt">str.swapcase called twice to undo and redo the casing</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> the official pandas <a href="https://pandas.pydata.org/docs/reference/api/pandas.Series.str.translate.html">Series.str.translate()</a> API reference (per <code>RESOURCES.md</code>'s "Docs: pandas User Guide / official docs" grouping, ~5 min). Behavior above was confirmed in a scratch sandbox on pandas 3.1.2.</p>
+
+<p class="next">New glossary terms: <code>str.translate()</code>, <code>str.maketrans()</code>, <code>str.swapcase()</code>. All terms live in the <a href="../reference/glossary.html">glossary</a>.<br>
+<strong>Next lesson:</strong> not pre-committed; tomorrow's own fresh scan picks it.<br><br>
+💬 Anything unclear — the code-point keys, translate vs replace, or the practice file? Ask your teacher (the agent) in a session. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

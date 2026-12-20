@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 154 · SQL Server's MERGE: the upsert Lesson 149 left open</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+<p class="kicker">Backend Foundations · Lesson 154 · ~20 min</p>
+<h1>SQL Server's MERGE: the upsert Lesson 149 left open</h1>
+<p class="byline">Lesson 149 showed that EF Core has no native upsert, and used Postgres's <code>ON CONFLICT</code> through raw SQL as the workaround. It also said SQL Server's nearest answer is a differently shaped statement, and never showed it. Today is that statement, and the one trap that makes a naive version of it unsafe under concurrency.</p>
+
+<h2>1 · The shape: one statement, two branches</h2>
+<p>On SQL Server, the single-statement upsert is <dfn data-en="a T-SQL statement that compares a source row against a target table using a join condition, then runs an INSERT, UPDATE or DELETE depending on whether each row matched -- SQL Server's counterpart to Postgres's INSERT ... ON CONFLICT" data-vn="MERGE (giữ nguyên) — câu lệnh T-SQL so 1 source row với target table qua điều kiện join, rồi INSERT/UPDATE/DELETE tuỳ có khớp hay không -- tương đương INSERT ... ON CONFLICT của Postgres">MERGE</dfn>. Unlike <code>ON CONFLICT</code>, which fires on a unique-index violation, <code>MERGE</code> decides with an explicit <code>ON</code> condition you write yourself. Through EF Core it goes the same route as Lesson 149: <code>ExecuteSqlInterpolatedAsync</code>, which parameterizes the interpolated values for you.</p>
+<pre><code><span class="kw">int</span> affected = <span class="kw">await</span> context.Database.ExecuteSqlInterpolatedAsync($@"
+    MERGE INTO Blogs WITH (HOLDLOCK) AS target
+    USING (VALUES ({url}, {name})) AS source (Url, Name)
+        ON target.Url = source.Url
+    WHEN MATCHED THEN
+        UPDATE SET target.Name = source.Name
+    WHEN NOT MATCHED THEN
+        INSERT (Url, Name) VALUES (source.Url, source.Name);");</code></pre>
+<p>Read it as: build a one-row "source" from the values, look for a blog with the same <code>Url</code>, update it if found, insert it if not. The trailing semicolon is mandatory: T-SQL requires <code>MERGE</code> to be terminated by one. The return value is the number of rows affected, not which branch ran.</p>
+
+<h2>2 · The trap: the check and the write are not one atomic step</h2>
+<p>Without the <code>WITH (HOLDLOCK)</code> hint, two requests upserting the same <code>Url</code> at the same moment can both find "no match", and both proceed to insert. One then fails on a unique constraint, or without one you get duplicates. This is the same check-then-act race Lesson 150 closed for counters. <dfn data-en="a SQL Server table hint that makes the statement take serializable-level range locks on what it reads, so a concurrent statement can't slip a matching row in between the MATCHED check and the INSERT" data-vn="HOLDLOCK (giữ nguyên) — table hint của SQL Server, ép statement giữ range lock mức serializable trên dữ liệu nó đọc, để statement khác không chen 1 row khớp vào giữa bước check MATCHED và bước INSERT">HOLDLOCK</dfn> makes the matched/not-matched check and the write behave as one protected step. A unique index on <code>Url</code> is still your real safety net: the hint prevents the race in the normal case, the index guarantees the invariant regardless.</p>
+<div class="callout"><strong>Postgres contrast:</strong> <code>ON CONFLICT</code> gets its atomicity from the unique index itself, so there is no hint to remember. <code>MERGE</code> gives you more freedom (arbitrary match conditions, a <code>DELETE</code> branch) but puts the locking responsibility on you. Treat <code>MERGE</code> as the one to review twice in a PR.</div>
+
+<table class="cmp">
+<thead><tr><th></th><th>Postgres <code>ON CONFLICT</code></th><th>SQL Server <code>MERGE</code></th></tr></thead>
+<tbody>
+<tr><th>What decides "exists"</th><td>a unique index or constraint</td><td>any <code>ON</code> condition you write</td></tr>
+<tr><th>Race protection</th><td>built in via the index</td><td>you add <code>HOLDLOCK</code> (plus a unique index)</td></tr>
+<tr><th>Through EF Core</th><td>raw SQL, no LINQ form</td><td>raw SQL, no LINQ form</td></tr>
+</tbody>
+</table>
+
+<h2>Scope line</h2>
+<p>This lesson covers the basic <code>MERGE</code> upsert on SQL Server via raw SQL and the <code>HOLDLOCK</code> race guard. It does not cover <code>MERGE</code>'s <code>OUTPUT</code> clause, <code>WHEN NOT MATCHED BY SOURCE</code> deletes, or SQL Server's other documented <code>MERGE</code> caveats, which deserve their own lesson. Check Microsoft's current guidance before using it in production.</p>
+
+<h2>Check yourself</h2>
+<p>Answer from memory, with no scrolling up. Retrieval is the point.</p>
+
+<div class="quiz">
+  <div class="q" data-why="MERGE uses an explicit ON condition written in the statement to decide matched versus not matched, whereas Postgres's ON CONFLICT reacts to a unique index or constraint violation.">
+    <p class="stem">What does <code>MERGE</code> use to decide whether a row already exists?</p>
+    <button class="opt" data-ok>an explicit ON condition you write</button>
+    <button class="opt">a unique index violation raised</button>
+    <button class="opt">the EF Core change tracker</button>
+    <button class="opt">an automatic primary key lookup</button>
+  </div>
+  <div class="q" data-why="Without HOLDLOCK, two concurrent statements can both see no match and both insert; the hint takes range locks so the check and write act as one protected step.">
+    <p class="stem">Which problem does <code>WITH (HOLDLOCK)</code> guard against in a <code>MERGE</code> upsert?</p>
+    <button class="opt" data-ok>two concurrent requests both inserting the same key</button>
+    <button class="opt">the statement running slower than expected</button>
+    <button class="opt">SQL injection through interpolated values</button>
+    <button class="opt">forgetting the trailing semicolon</button>
+  </div>
+  <div class="q" data-why="ExecuteSqlInterpolatedAsync turns interpolated values into parameters, so injection protection is kept even though the SQL itself is raw.">
+    <p class="stem">Why is passing values through <code>ExecuteSqlInterpolatedAsync</code> still safe?</p>
+    <button class="opt" data-ok>interpolated values become real SQL parameters</button>
+    <button class="opt">the database escapes every string itself</button>
+    <button class="opt">MERGE statements cannot be injected</button>
+    <button class="opt">EF Core rewrites the SQL as LINQ</button>
+  </div>
+  <div class="q" data-why="Even with the hint, a unique index enforces the invariant at the database level no matter what; the hint only prevents the race in the normal path.">
+    <p class="stem">Why keep a unique index on the matched column too?</p>
+    <button class="opt" data-ok>it enforces uniqueness even if the hint is forgotten</button>
+    <button class="opt">MERGE refuses to run without one</button>
+    <button class="opt">it makes HOLDLOCK unnecessary everywhere</button>
+    <button class="opt">it lets the statement return row data</button>
+  </div>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> <a href="https://learn.microsoft.com/en-us/sql/t-sql/statements/merge-transact-sql">Microsoft Learn: MERGE (Transact-SQL)</a> — the reference for syntax, the semicolon requirement, and the concurrency and caveat notes. Not fetched live in this headless run; the syntax above is standard T-SQL, so confirm details against the page. Lesson 149 (the Postgres side) and Lesson 150 (check-then-act races) are referenced rather than re-derived.</p>
+
+<p class="next">All new terms are in the <a href="../reference/glossary.html">glossary</a> — click any dotted term for a popup (English first, tiếng Việt second). <strong>Anything unclear? Ask your teacher</strong> — the agent that made this lesson. Ask in Vietnamese anytime; "tại sao" questions especially. Nếu chỗ nào chưa rõ, cứ hỏi lại bằng tiếng Việt cũng được.<br><br>
+<em>Next lesson:</em> open. Still no <code>lesson_completed</code> record exists. The upsert thread (149, 154) is now closed on both engines. Candidates: MERGE's OUTPUT clause and caveats, Go's <code>select</code> arbitration rules, Lesson 49's dead-letter queues.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

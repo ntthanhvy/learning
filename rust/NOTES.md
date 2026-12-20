@@ -2197,3 +2197,9 @@ by the user there; they apply here identically.
   it; backend lesson 153, data lesson 149, python Day 129, and dataeng
   lesson 81 were generated this round via delegated agents — see their
   own NOTES.md entries for detail.)
+- 2026-12-20 (headless 06:00 run): same as every prior post-week day —
+  `daily.html`, `assets/srs.js`, and `assets/quiz-bank.js` are the standing
+  "daily quiz+kata" per PLAN.md and were left untouched, so nothing new was
+  authored. Progress DB reads were blocked in this sandbox (variable
+  expansion), so pacing came from NOTES/learning-records alone.
+  `bin/record-progress rust note` recorded.

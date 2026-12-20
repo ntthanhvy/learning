@@ -306,6 +306,8 @@
       file: "lessons/0148-str-isdigit-isnumeric-isdecimal.html" },
     { n: 149, date: "2026-12-06", title: "Series.str.partition() / rpartition(): split on ONE occurrence only, always 3 columns, never NaN-padded",
       file: "lessons/0149-str-partition-rpartition.html" },
+    { n: 150, date: "2026-12-20", title: "Series.str.translate() and swapcase(): character-level remapping in one pass, and the silent string-key trap",
+      file: "lessons/0150-str-translate-swapcase.html" },
   ];
 
   const REFS = [

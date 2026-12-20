@@ -9495,3 +9495,5 @@ along the Phase 2 spine, adapted to the learning records.
   attention; a future round's gap-scan should weigh Kafka or Airflow next,
   or whichever named follow-up or learner signal turns up first, rather than
   assuming dbt again by default.
+
+- 2026-12-20 generation (Day 82, `0082-airflow-skip-on-exit-code-dead-letter-replay.html`): DB progress read and `record-progress` were blocked in this headless run (fell back to NOTES); record `lesson_generated` day 82 manually. Closed Day 77's `replay_dead_letters.py` exit-code gap: script exits 99 when `replayed == 0`, BashOperator's default `skip_on_exit_code=99` renders it skipped. Verified exit logic with a scratch script (exit 0 / 99) and `py_compile`; Airflow behavior rests on documented behavior, not a live run. Next: still-dead-count growth alerting, per-node dbt log, other standing threads in the lesson's "Next up".

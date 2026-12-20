@@ -94,6 +94,7 @@
     { n: 79, date: "2026-12-04", title: "map_index_template from a return value: why xcom_pull on yourself reads None", file: "lessons/0079-airflow-map-index-template-xcom-pull-timing.html" },
     { n: 80, date: "2026-12-05", title: "Kafka: raising partition count live, and why old keys don't remap", file: "lessons/0080-kafka-alter-partitions-live.html" },
     { n: 81, date: "2026-12-06", title: "dbt: on-run-start, and reading {{ results }}'s own per-node status", file: "lessons/0081-dbt-on-run-start-and-result-status.html" },
+    { n: 82, date: "2026-12-20", title: "Airflow: giving the replay script an exit code that means something", file: "lessons/0082-airflow-skip-on-exit-code-dead-letter-replay.html" },
   ];
 
   const REFS = [

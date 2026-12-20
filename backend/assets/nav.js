@@ -314,6 +314,8 @@
       file: "lessons/0152-efcore-executeupdate-transactions-begintransaction.html" },
     { n: 153, date: "2026-12-06", title: "ExecuteUpdate's four named limits, closing out the five-lesson arc",
       file: "lessons/0153-efcore-executeupdate-limitations.html" },
+    { n: 154, date: "2026-12-20", title: "SQL Server's MERGE: the upsert Lesson 149 left open",
+      file: "lessons/0154-sql-server-merge-upsert-holdlock.html" },
   ];
 
   const REFS = [

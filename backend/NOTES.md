@@ -13880,3 +13880,5 @@ candidate unless picked deliberately as a cold-start C# feature. Go's
 `select`-statement arbitration rules and Lesson 49's dead-letter queues
 remain deferred for the same reasons prior rounds have recorded,
 unchanged by this round since no fresh grep sweep was run on them.
+
+- 2026-12-20 generation (Lesson 154): cadence-driven run (14-day cadence). Progress DB reads were blocked in this headless run; still no `lesson_completed` record, so generated conservatively. Picked the standing open thread from Lesson 153: SQL Server `MERGE` upsert via `ExecuteSqlInterpolatedAsync` plus the `HOLDLOCK` race guard (closes the Lesson 149 upsert thread). The T-SQL was NOT executed or fetched live (no SQL Server / WebFetch here); the lesson says so. Registered in nav.js; glossary rows added (MERGE, HOLDLOCK). No learning-records entry.

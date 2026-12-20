@@ -15317,3 +15317,10 @@ fail *gracefully* so the learner sees which task failed.
   run from the repo root at the end of this round and succeeded
   (`recorded: python/lesson_generated day=129
   lesson=0129-tarfile-tar-archives.html`).
+- 2026-12-20 generation (Lesson 130, fresh day 3 of Days 128-130): `tomllib`
+  (closes the Day 10 "used but never taught" gap). All behaviours confirmed
+  live on Python 3.14.4 (scratch probe outside python/). Practice 130:
+  shipped form printed 3 ✗ with no traceback; a solved copy passed the same
+  logic. Progress DB read was blocked in this headless run (learning-records
+  only: Day 1 baseline). Next: Day 131 review day spanning Days 128-130.
+  Open candidates: `fileinput`, `reprlib`, `keyword`.

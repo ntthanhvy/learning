@@ -85,3 +85,4 @@ See `learning-records/0001-baseline-strong-single-service-new-distributed.md`.
 - 2026-12-07 (fixed): `course_progress_course_check` now includes `sysdesign`,
   and Lesson 1's `lesson_generated` row was backfilled. `record-progress` and
   quiz sync work for this course from here on.
+- 2026-12-21: Lesson 7 generated headless. DB read and bin/record-progress were blocked by the sandbox, so pacing came from learning-records only and the lesson_generated row was not recorded (backfill: record-progress sysdesign lesson_generated --day 7).

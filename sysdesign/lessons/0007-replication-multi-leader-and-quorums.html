@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 7 · Replication II: multi-leader &amp; leaderless</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">System Design · Lesson 7 · Concept · ~30–40 min · 21 Dec 2026</p>
+<h1>Replication II: when more than one node accepts writes</h1>
+<p class="byline">Lesson 6 had one leader, so one order of writes and no conflicts. That is also a limit: one region takes all writes, and a dead leader means a failover. Today we remove the single leader and pay for it with conflicts.</p>
+
+<div class="callout"><strong>The win today:</strong> you can explain why multi-leader and leaderless systems exist, show how last-write-wins silently loses data, and compute whether a quorum (R + W &gt; N) guarantees that a read sees the latest write.</div>
+
+<h2>Recall: Lesson 6</h2>
+<p>No scrolling back.</p>
+<div class="quiz">
+  <div class="q" data-why="With asynchronous replication the leader acknowledges before shipping its log, so a crash in between loses acknowledged writes.">
+    <p class="stem">Why can async failover lose acknowledged writes?</p>
+    <button class="opt" data-ok>Leader died before shipping</button>
+    <button class="opt">Followers rejected the writes</button>
+    <button class="opt">Clients retried the writes</button>
+  </div>
+  <div class="q" data-why="Pinning each user to one replica gives them one replica's timeline, which only moves forward. That is the fix for monotonic reads.">
+    <p class="stem">Fix for a user seeing data jump backwards?</p>
+    <button class="opt" data-ok>Pin user to one replica</button>
+    <button class="opt">Send every read to leader</button>
+    <button class="opt">Shorten the failover timeout</button>
+  </div>
+</div>
+
+<h2>1 · Multi-leader replication</h2>
+<p>In <dfn data-en="several nodes, usually one per data centre, each accept writes and replicate their changes to the other leaders asynchronously" data-vn="nhiều leader, thường mỗi data center một cái, đều nhận ghi và nhân bản bất đồng bộ cho nhau">multi-leader replication</dfn> every region has its own leader. A user in Singapore writes to the Singapore leader (a few ms away), and that leader ships the change to the leaders in Frankfurt and Virginia in the background. Each leader also has its own followers, exactly as in Lesson 6.</p>
+
+<pre><code>   EU region                      US region
+  ┌──────────┐   async both    ┌──────────┐
+  │ LEADER A │ ◄─────────────► │ LEADER B │
+  └────┬─────┘     ways        └────┬─────┘
+       │ followers                  │ followers
+   EU clients write locally     US clients write locally
+
+   Single leader: every US write crosses the ocean (~80 ms).
+   Multi-leader:  every write is local; the ocean is crossed in the background.</code></pre>
+
+<p>Reasons to accept this complexity: <strong>write latency</strong> (no cross-region round trip on the write path), <strong>region outage tolerance</strong> (the other region keeps accepting writes with no failover), and <strong>offline clients</strong> (a phone calendar app is effectively a leader that syncs later). Real examples: multi-region writes in Cosmos DB, MySQL/Postgres multi-primary setups, and every collaborative editor.</p>
+
+<h3>The price: write conflicts</h3>
+<p>Two leaders can accept changes to the same record at the same time, before either has seen the other. That is a <dfn data-en="two writes to the same data accepted independently on different nodes, so no node can say which came first; the replicas must later decide what the final value is" data-vn="xung đột ghi — hai lệnh ghi cùng dữ liệu được nhận độc lập ở hai node, không ai biết cái nào trước; sau này phải quyết định giá trị cuối">write conflict</dfn>. Example: an order's delivery address is changed to "12 Le Loi" in the EU and to "5 Nguyen Hue" in the US within the same second. Each leader accepted its own write happily. When they exchange logs, both see a conflict. In single-leader this cannot happen, because the second write would simply have waited for the first.</p>
+<p>Your options, best first:</p>
+<ol>
+<li><strong>Avoid conflicts.</strong> Route all writes for one record to the same leader (the order's "home region"). Conflicts then only occur during a region failover. This is the most common real-world answer, and the cheapest.</li>
+<li><strong>Merge them.</strong> Define a rule that combines both values: union of two shopping carts, or a <dfn data-en="a data structure designed so replicas can apply updates in any order and always converge to the same value without coordination, such as counters, sets and collaborative-text types" data-vn="cấu trúc dữ liệu thiết kế để các bản sao áp dụng cập nhật theo thứ tự nào cũng hội tụ cùng một giá trị mà không cần phối hợp">CRDT</dfn> (counters, sets, text). Powerful, but you must design the merge per data type.</li>
+<li><strong>Pick a winner.</strong> The default in most databases, and the dangerous one. See next.</li>
+<li><strong>Ask the user.</strong> Keep both versions and show a "resolve conflict" prompt (as Git does). Only viable for human-edited data.</li>
+</ol>
+
+<h3>Last-write-wins, and the data it eats</h3>
+<p><dfn data-en="conflict resolution where each write carries a timestamp and the replicas keep the highest one and silently discard the others" data-vn="giải quyết xung đột bằng timestamp — giữ bản ghi có timestamp lớn nhất, âm thầm bỏ các bản còn lại">Last-write-wins</dfn> (LWW) attaches a timestamp to every write and keeps the highest. It is simple and always converges. It also throws data away, in two ways:</p>
+<ul>
+<li><strong>Silent loss.</strong> Two clients each add a different item to the same cart at the same moment. Both writes were acknowledged as successful; LWW keeps one cart and the other item vanishes without any error.</li>
+<li><strong>Wrong winner.</strong> Timestamps come from wall clocks that disagree by milliseconds to seconds (Lesson 11). A write that really happened later can carry the earlier timestamp and lose. Cassandra, which uses LWW by default, is the well-known example.</li>
+</ul>
+<p>LWW is fine when losing a concurrent write is acceptable (a "last seen" timestamp, a cache entry) and wrong when it is not (carts, balances, anything a user would notice missing).</p>
+
+<h2>2 · Leaderless replication and quorums</h2>
+<p>Go one step further and drop leaders altogether. In <dfn data-en="no node is special: the client, or a coordinator node acting for it, sends every write to several replicas and reads from several replicas, and the system reconciles differences between them" data-vn="không node nào đặc biệt: client hoặc node điều phối gửi ghi tới nhiều replica và đọc từ nhiều replica, rồi hệ thống đối chiếu sự khác biệt">leaderless replication</dfn> (Amazon's Dynamo paper, then Cassandra, Riak, DynamoDB's ancestry) a write goes to all N replicas of a key and succeeds once W of them acknowledge. A read asks R replicas and takes the newest answer. Replicas that are down simply miss the write.</p>
+
+<h3>The quorum rule</h3>
+<p>Choose N replicas per key (commonly 3), a write quorum W and a read quorum R. A <dfn data-en="the minimum number of replicas that must respond for a read or write to count as successful; if R + W &gt; N, every read set overlaps every write set in at least one node" data-vn="số replica tối thiểu phải phản hồi để đọc hoặc ghi được coi là thành công; nếu R + W &gt; N thì tập đọc luôn giao với tập ghi ít nhất một node">quorum</dfn> setting with <strong>R + W &gt; N</strong> guarantees overlap: the nodes you read from must include at least one node that has the latest acknowledged write.</p>
+
+<pre><code> N = 3 replicas, W = 2, R = 2   (2 + 2 &gt; 3, so the sets overlap)
+
+ write "x=5" → A ✓   B ✓   C ✗(down)       acknowledged: W=2 reached
+ read        → A: x=5 (v2)   C: x=4 (v1)   (any 2 of 3 include A or B)
+               client sees v2 is newer, returns x=5
+
+ W=1, R=1: fast, but 1 + 1 &lt; 3, a read can miss the one node that took the write.
+ W=3, R=1: reads fast, but one dead node blocks every write.</code></pre>
+
+<p>The knobs trade latency and availability: lower W makes writes fast and available but reads must be wider; lower R makes reads cheap. W = R = 2 with N = 3 survives one dead node for both reads and writes. The guarantee is weaker than it sounds: the overlap only gives you the newest <em>acknowledged</em> value if you can tell which is newest, and that again depends on timestamps or version numbers. Concurrent writes still conflict, and quorums do not make the system linearizable (Lesson 14).</p>
+
+<h3>How stale replicas catch up</h3>
+<ul>
+<li><dfn data-en="when a read finds that some replicas returned stale values, the client or coordinator writes the newest value back to them" data-vn="khi đọc thấy vài replica trả giá trị cũ, client hoặc coordinator ghi giá trị mới nhất ngược lại cho chúng">Read repair</dfn>: fixes stale replicas, but only for keys that happen to be read.</li>
+<li><dfn data-en="a background process that compares replicas (often using hash trees) and copies missing data, so rarely read keys also converge" data-vn="tiến trình nền so sánh các replica (thường bằng cây băm) và chép dữ liệu thiếu, để key hiếm khi được đọc cũng hội tụ">Anti-entropy</dfn>: a background sweep that compares replicas and copies what's missing.</li>
+<li><dfn data-en="a marker written in place of a deleted value so the deletion itself replicates; without it, a stale replica would resurrect the deleted data during repair" data-vn="dấu đánh dấu xóa ghi thay cho giá trị bị xóa để việc xóa cũng được nhân bản; thiếu nó thì replica cũ sẽ làm dữ liệu đã xóa sống lại">Tombstone</dfn>: deletes must be written as a marker, otherwise repair resurrects deleted data.</li>
+</ul>
+
+<h3>Sloppy quorums and hinted handoff</h3>
+<p>If the three "home" replicas for a key are unreachable during a network partition, a strict quorum rejects the write. A <dfn data-en="the write is accepted by any W reachable nodes, even ones that are not the key's usual replicas, so writes stay available but a read quorum may no longer overlap with them" data-vn="ghi được nhận bởi W node bất kỳ còn liên lạc được, kể cả node không phải replica thường của key, nên vẫn ghi được nhưng quorum đọc có thể không còn giao với chúng">sloppy quorum</dfn> accepts it on whichever nodes are reachable, and later <dfn data-en="a stand-in node holds a write meant for an unreachable replica and forwards it once that replica is back" data-vn="node thay thế giữ giúp lệnh ghi dành cho replica đang mất liên lạc và chuyển lại khi replica đó trở lại">hinted handoff</dfn> forwards it home. You gain write availability, and you lose the overlap guarantee until the hints arrive: R + W &gt; N no longer promises a fresh read.</p>
+
+<div class="callout"><strong>Pick the failure you can live with:</strong> single-leader gives order and simplicity, but writes pause during failover. Multi-leader and leaderless give always-available local writes, but you now own conflict handling.</div>
+
+<h2>3 · Where you've already met this</h2>
+<p>Kafka is single-leader per partition (Lesson 6); there is no write conflict because one broker orders each partition. Cassandra's tunable <code>QUORUM</code>, <code>ONE</code> and <code>LOCAL_QUORUM</code> consistency levels are exactly R and W, and DynamoDB's "eventually consistent" versus "strongly consistent" reads are the R choice made for you. For linkshort (Lesson 5), two regions creating different links never conflict, because short codes are allocated from disjoint ranges: that is conflict avoidance by construction. A work-stack analogue: two offline mobile clients editing the same record is multi-leader, and the sync API's conflict rule is its resolution policy.</p>
+
+<h2>4 · Trade-off table</h2>
+<div class="cmp-wrap">
+<table class="cmp">
+<thead><tr><th>Option</th><th>Choose it when</th><th>What it costs</th></tr></thead>
+<tbody>
+<tr><th>Single-leader</th><td>one region takes the writes and you want simple ordering</td><td>cross-region write latency; writes pause during failover</td></tr>
+<tr><th>Multi-leader</th><td>users write in several regions, or clients work offline</td><td>write conflicts, and subtle bugs with auto-increment IDs and constraints</td></tr>
+<tr><th>Leaderless quorum</th><td>write availability matters most and data fits a key-value model</td><td>weak ordering, repair machinery, no multi-key transactions</td></tr>
+<tr><th>Last-write-wins</th><td>losing a concurrent write is harmless, such as caches</td><td>silent data loss; correctness depends on clocks</td></tr>
+<tr><th>Merge / CRDT</th><td>concurrent edits must all survive, like carts or counters</td><td>a custom merge rule for each data type</td></tr>
+<tr><th>Sloppy quorum</th><td>rejecting a write is worse than a briefly stale read</td><td>R + W &gt; N no longer guarantees a fresh read</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2>5 · Design exercise</h2>
+<p><strong>Prompt.</strong> The food-delivery app's <strong>shopping cart</strong> lives in a leaderless store with N = 3 replicas in one region. Requirements: adding an item must succeed even with one node down; a customer who adds an item and reloads must see it; 20,000 cart writes/s, 100,000 reads/s; and a customer using the phone and laptop at once must never lose an item. (a) Choose R and W and justify them. (b) The store resolves conflicts with LWW. Show a scenario where it breaks the last requirement, and fix it. (c) Later the company adds a second region with multi-leader replication for orders: how do you stop two regions editing the same order's status? Try it on paper first.</p>
+<details>
+<summary>Model answer</summary>
+<p><strong>(a) N = 3, W = 2, R = 2.</strong> 2 + 2 &gt; 3, so a read overlaps the last acknowledged write, which gives "add then reload shows it". One dead node is tolerated for both reads and writes. Alternatives: W = 2, R = 1 makes the 100,000 reads/s cheaper, but a read can then land on the one stale replica, so you'd lose read-your-writes. Since reads are 5× the writes, a reasonable compromise is R = 2 with a cache in front, not R = 1.</p>
+<p><strong>(b) LWW loses an item.</strong> The phone adds a burger (cart = [pizza, burger]) while the laptop, reading the same cart [pizza], adds fries (cart = [pizza, fries]). Both are acknowledged; LWW keeps the later timestamp, so one item disappears silently. Fix: don't store the cart as one overwritten value. Store it as a <em>set of line items</em> where each add is its own write (key = cart + item ID), and merge by union on read. Removal is a tombstone for that item ID, so a stale replica can't resurrect it. This is a small CRDT (an observed-remove set). Cost: reads assemble the cart from several entries, and tombstones must be garbage collected eventually.</p>
+<p><strong>(c) Avoid the conflict.</strong> Give every order a home region at creation (for example, the region of the customer's restaurant) and route all status writes for that order to the home leader, whichever region the courier is in. Cross-region traffic is then read-only replication. Conflicts can only occur if the home region is down and you fail writes over, so accept that as a rare, manual-resolution case for orders. Do not rely on LWW for status: "delivered" can lose to a stale "out for delivery" with a later clock. If a merge is needed, use a state machine where only forward transitions are legal, so "delivered" always wins.</p>
+</details>
+
+<h2>Check yourself</h2>
+<p>Answer from memory. Retrieval is the point.</p>
+<div class="quiz">
+  <div class="q" data-why="With N=5, R + W must exceed 5. 3 + 3 = 6 guarantees overlap. 2+2=4 and 1+4=5 do not exceed N.">
+    <p class="stem">With N=5, which setting guarantees read-write overlap?</p>
+    <button class="opt" data-ok>W=3 and R=3</button>
+    <button class="opt">W=2 and R=2</button>
+    <button class="opt">W=1 and R=4</button>
+  </div>
+  <div class="q" data-why="LWW keeps the highest timestamp and discards the other concurrent write without any error, which is why it loses data.">
+    <p class="stem">What does last-write-wins do with concurrent writes?</p>
+    <button class="opt" data-ok>Silently discards one write</button>
+    <button class="opt">Merges both values together</button>
+    <button class="opt">Rejects both writes outright</button>
+  </div>
+  <div class="q" data-why="Multi-leader exists so each region can accept writes locally, avoiding a cross-region round trip and surviving a region outage.">
+    <p class="stem">Main reason to run multi-leader replication?</p>
+    <button class="opt" data-ok>Local writes in every region</button>
+    <button class="opt">Simpler conflict handling than single-leader</button>
+    <button class="opt">Strict ordering across every region</button>
+  </div>
+  <div class="q" data-why="A sloppy quorum accepts writes on stand-in nodes, so writes stay available but the read quorum may not overlap with them until hinted handoff completes.">
+    <p class="stem">What does a sloppy quorum trade away?</p>
+    <button class="opt" data-ok>Overlap guarantee for availability</button>
+    <button class="opt">Availability for stronger ordering</button>
+    <button class="opt">Durability for lower latency</button>
+  </div>
+  <div class="q" data-why="Read repair happens during a read: the coordinator sees replicas disagree and writes the newest value back to the stale ones.">
+    <p class="stem">When does read repair fix a stale replica?</p>
+    <button class="opt" data-ok>When a read notices disagreement</button>
+    <button class="opt">On a fixed nightly schedule</button>
+    <button class="opt">Only after a node restarts</button>
+  </div>
+</div>
+
+<div class="interview">
+<p><strong>Say it out loud (2 minutes): "Your key-value store has three replicas per key and must keep accepting writes when a node is down. How do reads and writes work, and what can go wrong?"</strong> Key points to hit: N = 3, W = 2, R = 2 so R + W &gt; N and sets overlap; one node down is tolerated; the reader picks the newest version, so you need timestamps or version numbers; read repair and anti-entropy converge stale replicas; concurrent writes still conflict, and LWW loses data; sloppy quorums trade the overlap guarantee for availability; quorums are not linearizability.</p>
+<details>
+<summary>Model answer</summary>
+<p><em>"I'd replicate each key to three nodes and set W = 2 and R = 2. Since 2 + 2 is more than 3, any read set shares at least one node with the last acknowledged write set, so a read sees the latest value, and either a read or a write can lose one node and still succeed. The client or coordinator takes the newest version among the replies, so every value carries a version or timestamp, and when it finds a stale replica it writes the new value back, which is read repair. A background anti-entropy job covers keys nobody reads, and deletes are tombstones so repair doesn't resurrect them. What can go wrong: two clients writing the same key concurrently produce a conflict; last-write-wins resolves it by timestamp and silently drops one write, so for things like carts I'd model data as mergeable sets instead. If I let a sloppy quorum accept writes on stand-in nodes during a partition, I stay available but R + W &gt; N no longer guarantees a fresh read until hinted handoff catches up. And even a proper quorum is not linearizable, so I wouldn't use it for something like a unique-username check."</em></p>
+</details>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> Kleppmann, <em>Designing Data-Intensive Applications</em> (RESOURCES.md), the Replication chapter: "Multi-Leader Replication" and "Leaderless Replication" (Ch. 5 in the 1st edition), especially "Handling Write Conflicts" and "Limitations of Quorum Consistency". Optional: the Dynamo paper (DeCandia et al., 2007), short and readable, for sloppy quorums and hinted handoff in their original form.</p>
+
+<p class="next">New terms today are added to the <a href="../reference/glossary.html">glossary</a>.<br>
+<strong>Next lesson (Wed 23 Dec):</strong> partitioning (sharding) — hash vs range, hot keys, consistent hashing, rebalancing, and choosing the partition key for the orders table.<br><br>
+💬 Anything unclear — conflict resolution, the quorum arithmetic, or sloppy quorums? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

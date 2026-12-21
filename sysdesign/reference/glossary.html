@@ -105,6 +105,22 @@
   <tr><td>consistent prefix reads</td><td>đọc theo tiền tố nhất quán</td><td>writes are seen in the order they happened; causally later writes never appear without earlier ones</td></tr>
 </table>
 
+<h2 id="l7">Lesson 7 — Replication II: multi-leader &amp; leaderless</h2>
+<table class="gloss">
+  <tr><th>Term</th><th>Tiếng Việt (dev-style)</th><th>In software</th></tr>
+  <tr><td>multi-leader replication</td><td>nhiều leader cùng nhận ghi</td><td>several nodes, usually one per region, each accept writes and replicate to each other asynchronously</td></tr>
+  <tr><td>write conflict</td><td>xung đột ghi</td><td>two writes to the same data accepted independently on different nodes, so replicas must later decide the final value</td></tr>
+  <tr><td>CRDT</td><td>kiểu dữ liệu tự hội tụ</td><td>a data structure whose replicas apply updates in any order and still converge without coordination</td></tr>
+  <tr><td>last-write-wins</td><td>giữ bản có timestamp lớn nhất</td><td>conflict resolution that keeps the highest timestamp and silently discards the other writes</td></tr>
+  <tr><td>leaderless replication</td><td>nhân bản không leader</td><td>no special node; writes go to several replicas, reads ask several, and differences are reconciled</td></tr>
+  <tr><td>quorum</td><td>số replica tối thiểu phải phản hồi</td><td>the minimum replicas that must answer; R + W &gt; N makes read and write sets overlap</td></tr>
+  <tr><td>read repair</td><td>sửa replica cũ khi đọc</td><td>a read that finds stale replicas writes the newest value back to them</td></tr>
+  <tr><td>anti-entropy</td><td>đồng bộ nền giữa các replica</td><td>a background process comparing replicas and copying missing data so rarely read keys converge</td></tr>
+  <tr><td>tombstone</td><td>dấu đánh dấu đã xóa</td><td>a marker written instead of a deleted value so the deletion replicates and repair cannot resurrect the data</td></tr>
+  <tr><td>sloppy quorum</td><td>quorum lỏng</td><td>writes accepted on any reachable nodes, even non-home replicas, trading the overlap guarantee for availability</td></tr>
+  <tr><td>hinted handoff</td><td>giữ hộ lệnh ghi</td><td>a stand-in node holds a write for an unreachable replica and forwards it when that replica returns</td></tr>
+</table>
+
 <script src="../assets/nav.js"></script>
 </body>
 </html>

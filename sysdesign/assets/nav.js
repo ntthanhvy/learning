@@ -16,6 +16,7 @@
     { n: 4, date: "2026-12-14", title: "Caching at scale", file: "lessons/0004-caching-at-scale.html" },
     { n: 5, date: "2026-12-16", title: "Design exercise: URL shortener", file: "lessons/0005-design-url-shortener.html" },
     { n: 6, date: "2026-12-18", title: "Replication I: leader–follower", file: "lessons/0006-replication-leader-follower.html" },
+    { n: 7, date: "2026-12-21", title: "Replication II: multi-leader & leaderless", file: "lessons/0007-replication-multi-leader-and-quorums.html" },
   ];
 
   const REFS = [

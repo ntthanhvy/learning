@@ -2203,3 +2203,9 @@ by the user there; they apply here identically.
   authored. Progress DB reads were blocked in this sandbox (variable
   expansion), so pacing came from NOTES/learning-records alone.
   `bin/record-progress rust note` recorded.
+- 2026-12-22 (headless run): standing daily.html quiz+kata left as is (syntax
+  check clean); nothing authored, so cadence.json `last_generated` stays
+  2026-12-06 and rust will read as due every run until that is changed.
+  Progress DB read was blocked (direct psql refused, bin/query-progress needs
+  approval), so pacing used learning-records only. Do not wrap psql in a script
+  to get around that block, as some earlier entries describe; report it instead.

@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 8 · Partitioning (sharding)</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">System Design · Lesson 8 · Concept · ~30–40 min · 23 Dec 2026</p>
+<h1>Partitioning: when the data no longer fits one machine</h1>
+<p class="byline">Lessons 6 and 7 copied the <em>same</em> data to several machines. Copies help reads and survive failures, but every replica still stores everything and applies every write. Today we split the data, so each machine holds only a part.</p>
+
+<div class="callout"><strong>The win today:</strong> you can compare hash and range partitioning, explain why consistent hashing exists, spot a hot key, and defend a partition key for the food-delivery orders table.</div>
+
+<h2>Recall: Lesson 7</h2>
+<p>No scrolling back.</p>
+<div class="quiz">
+  <div class="q" data-why="2 + 2 > 3 gives overlap, and both reads and writes still succeed with one of three nodes down. W=3 blocks writes when a node is down; 1 + 1 does not exceed 3.">
+    <p class="stem">N=3: which setting overlaps and survives one dead node?</p>
+    <button class="opt" data-ok>W=2 and R=2</button>
+    <button class="opt">W=3 and R=1</button>
+    <button class="opt">W=1 and R=1</button>
+  </div>
+  <div class="q" data-why="LWW drops one whole cart. If each item is its own write and replicas merge by union, concurrent adds both survive.">
+    <p class="stem">A cart under last-write-wins loses items. Best fix?</p>
+    <button class="opt" data-ok>Store items as set</button>
+    <button class="opt">Use later wall clocks</button>
+    <button class="opt">Retry the losing write</button>
+  </div>
+</div>
+
+<h2>1 · The idea, and the one decision that matters</h2>
+<p><dfn data-en="splitting one dataset into parts, each stored on a different node, so capacity and write throughput grow with the number of nodes; also called sharding" data-vn="chia một tập dữ liệu thành nhiều phần, mỗi phần nằm trên một node khác, để dung lượng và thông lượng ghi tăng theo số node">Partitioning</dfn> (or sharding) splits rows across nodes. Each part is a <dfn data-en="one slice of a partitioned dataset; every row belongs to exactly one, and each is usually replicated to several nodes for safety" data-vn="một lát của dữ liệu đã chia; mỗi dòng thuộc đúng một lát, và mỗi lát thường được nhân bản ra vài node">shard</dfn>, and each shard is still replicated as in Lessons 6 and 7. The <dfn data-en="the column or field whose value decides which shard a row lives on" data-vn="cột hoặc field mà giá trị của nó quyết định dòng nằm ở shard nào">partition key</dfn> decides where a row goes. A query that includes the key touches one shard. A query without it must ask every shard.</p>
+
+<pre><code>                  router (hash or range of partition key)
+                 ┌──────────────┼──────────────┐
+                 ▼              ▼              ▼
+            ┌─────────┐    ┌─────────┐    ┌─────────┐
+            │ shard 1 │    │ shard 2 │    │ shard 3 │   each holds different rows
+            │  + 2    │    │  + 2    │    │  + 2    │   and is replicated
+            │ replicas│    │ replicas│    │ replicas│
+            └─────────┘    └─────────┘    └─────────┘</code></pre>
+
+<h2>2 · Range or hash?</h2>
+<p><dfn data-en="each shard owns a continuous interval of key values, such as A to F or one month of timestamps, so sorted scans stay on few shards" data-vn="mỗi shard giữ một khoảng key liên tục, ví dụ A đến F hoặc một tháng, nên quét theo thứ tự chỉ đụng ít shard">Range partitioning</dfn> gives each shard an interval of keys. Range scans are cheap because neighbours live together. The danger is that writes also cluster: with a timestamp key, <em>every</em> new row lands on the newest shard while the others sit idle.</p>
+<p><dfn data-en="a hash of the key picks the shard, which spreads keys evenly but scatters neighbouring values across different shards" data-vn="băm key để chọn shard, key được rải đều nhưng các giá trị gần nhau bị tách ra nhiều shard">Hash partitioning</dfn> runs the key through a hash first. Load spreads evenly, but a range query over the key must now ask every shard. That fan-out is called <dfn data-en="sending a query to every shard and combining the answers; latency follows the slowest shard" data-vn="gửi truy vấn tới mọi shard rồi gộp kết quả; độ trễ phụ thuộc shard chậm nhất">scatter-gather</dfn>.</p>
+<p>The usual compromise is a <strong>compound key</strong>: hash the first part to pick the shard, keep the rest sorted inside it. With <code>(customer_id, created_at)</code>, "this customer's last 20 orders" is one shard and already sorted. Cassandra and DynamoDB work exactly this way.</p>
+
+<h2>3 · Rebalancing without moving everything</h2>
+<p>You will add nodes. <dfn data-en="moving shards or keys between nodes after nodes are added or removed, so load stays even" data-vn="chuyển shard hoặc key giữa các node khi thêm/bớt node để tải vẫn đều">Rebalancing</dfn> should move as little data as possible. The naive router <code>hash(key) % N</code> fails badly: going from 4 to 5 nodes, a key stays put only when both remainders agree, which is 20% of keys. The other 80% move at once.</p>
+<p><dfn data-en="nodes and keys are hashed onto the same circle and each key belongs to the next node clockwise, so adding a node only takes keys from its neighbours" data-vn="băm cả node và key lên cùng một vòng tròn, key thuộc về node kế tiếp theo chiều kim đồng hồ, nên thêm node chỉ lấy key của node lân cận">Consistent hashing</dfn> puts nodes and keys on one ring:</p>
+
+<pre><code>              node A
+           .───●───.          key k1 → walk clockwise → node B
+       k3 ○         ○ k1      key k2 → node C
+         (             )      key k3 → node A
+   node C ●           ● node B
+           '───○───'          add node D between A and B:
+              k2              only keys between A and D move (A→D was B's)</code></pre>
+
+<p>Going from 4 to 5 nodes now moves about a fifth of the keys, which is the minimum needed. With one point per node the arcs are very uneven, so each physical node takes many points, called <dfn data-en="many positions on the hash ring owned by one physical node, which evens out load and spreads a failed node's keys over many survivors" data-vn="nhiều vị trí trên vòng băm thuộc cùng một node vật lý, giúp tải đều và chia key của node chết cho nhiều node còn lại">virtual nodes</dfn>.</p>
+<p>A simpler cousin, very common in practice, is a <dfn data-en="create far more logical shards than nodes at the start, keep hash-to-shard fixed forever, and rebalance by moving whole shards between nodes" data-vn="tạo sẵn số shard logic nhiều hơn số node rất nhiều, giữ cố định ánh xạ key sang shard, cân bằng lại bằng cách chuyển nguyên shard">fixed partition count</dfn>: say 1,024 logical shards on 8 nodes. Adding a node moves whole shards, and no key ever changes shard. Redis Cluster's 16,384 hash slots are this idea.</p>
+
+<h3>Hot keys: hashing does not save you</h3>
+<p>Hashing spreads <em>keys</em> evenly, not <em>traffic</em>. One viral restaurant is still one key on one shard (the <dfn data-en="a single key receiving a disproportionate share of traffic; can overload the one node that owns it" data-vn="key nhận lượng truy cập áp đảo, làm quá tải node đang giữ nó">hot key</dfn> from Lesson 4). Fixes: cache the reads, or <dfn data-en="appending a small suffix to a very busy key so its writes spread over several shards, at the price of reads having to merge them" data-vn="thêm hậu tố nhỏ vào key quá nóng để ghi rải ra nhiều shard, đổi lại khi đọc phải gộp">salt the key</dfn> (<code>rest_42#0</code> … <code>rest_42#9</code>) for heavy writes, paying with a 10-way read. Salt only the keys that need it.</p>
+
+<h2>4 · Where you've already met this</h2>
+<p>Kafka's message key and partitions (<code>dataeng/</code>) are hash partitioning, and adding partitions to a topic remaps keys, which is the <code>% N</code> problem above. Postgres declarative partitioning splits a table <em>inside one server</em>: useful for pruning and retention, but it adds no write capacity the way sharding does.</p>
+
+<h2>5 · Trade-off table</h2>
+<div class="cmp-wrap">
+<table class="cmp">
+<thead><tr><th>Option</th><th>Choose it when</th><th>What it costs</th></tr></thead>
+<tbody>
+<tr><th>Range</th><td>you mostly scan ordered intervals of the key</td><td>hot shard on increasing keys; splits to manage</td></tr>
+<tr><th>Hash</th><td>lookups by exact key and even spread matter</td><td>range queries on that key hit every shard</td></tr>
+<tr><th>Compound key</th><td>one entity owns a sorted list of things</td><td>a huge entity makes a huge, hot shard</td></tr>
+<tr><th><code>hash % N</code></th><td>node count will truly never change</td><td>resizing moves most of the data</td></tr>
+<tr><th>Consistent hashing</th><td>nodes join and leave often, like caches</td><td>virtual nodes and ring metadata to run</td></tr>
+<tr><th>Fixed partitions</th><td>you can estimate growth a few years ahead</td><td>the count is hard to change later</td></tr>
+<tr><th>Not sharding yet</th><td>one primary with replicas still has headroom</td><td>a harder migration if you wait too long</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2>6 · Design exercise</h2>
+<p><strong>Prompt.</strong> Shard the food-delivery <strong>orders</strong> data. Load: 10M orders/day, each written about 6 times (create plus status changes), peak 5× average. About 2 KB per order in total, kept 3 years. One node holds about 2 TB comfortably. Queries, most frequent first: (1) a customer's recent orders, (2) one order by <code>order_id</code>, (3) a restaurant's live orders, (4) daily revenue per city. Decide: (a) do you need to shard, and why? (b) partition key and routing; (c) how each query is served; (d) how you add nodes. Write your answer first.</p>
+<details>
+<summary>Model answer</summary>
+<p><strong>(a) Yes, mainly for storage.</strong> Writes: 60M/day ≈ 700/s average, ≈ 3,500/s peak, which a well-tuned primary can often take. Storage: 10M × 2 KB = 20 GB/day ≈ 7.3 TB/year ≈ 22 TB over 3 years, before replicas. That is about 11 nodes' worth at 2 TB each, so plan 16 shards for headroom (each with its own replicas). Also say the cheaper move: archive old orders to object storage, and you may need far fewer.</p>
+<p><strong>(b) Key = <code>customer_id</code>, hashed</strong> into 1,024 logical shards, 64 per node on 16 nodes. Rows are sorted by <code>created_at</code> within a customer. Embed the logical shard number in <code>order_id</code> at creation, so a lookup by order ID routes to one shard without asking all of them. Rejected: <code>created_at</code> (all writes hit the newest shard), <code>restaurant_id</code> (lunch rush at a popular chain makes hot shards), plain <code>order_id</code> (customer history becomes scatter-gather).</p>
+<p><strong>(c)</strong> Query 1: one shard, index on <code>(customer_id, created_at)</code>. Query 2: shard number read from the ID, one shard. Query 3: scatter-gather over 16 shards is too slow and too frequent, so keep a second copy keyed by <code>restaurant_id</code>, updated through the outbox or change data capture (<code>backend/</code> and <code>dataeng/</code> covered both). It lags slightly, so say so. Lesson 10 covers this trade properly. Query 4: don't ask the OLTP shards at all; the dbt warehouse answers it.</p>
+<p><strong>(d)</strong> Add a node and move whole logical shards to it: copy a snapshot, replay the changes since the snapshot, then flip the routing entry with a brief write pause for that shard only. No key is rehashed. Keep the shard→node map in one small, highly available store that routers cache (who keeps that map correct is consensus, Lesson 15).</p>
+<p><strong>Trade-off to name out loud:</strong> a transaction touching two customers, or a unique constraint across all orders, is no longer free. That is the real price of sharding.</p>
+</details>
+
+<h2>Check yourself</h2>
+<p>Answer from memory.</p>
+<div class="quiz">
+  <div class="q" data-why="A key stays only if hash mod 4 equals hash mod 5, which holds for 4 of every 20 hash values. The other 80% move.">
+    <p class="stem">Going from hash % 4 to % 5, how many keys move?</p>
+    <button class="opt" data-ok>About 80 percent</button>
+    <button class="opt">About 20 percent</button>
+    <button class="opt">About 50 percent</button>
+  </div>
+  <div class="q" data-why="Hashing scatters neighbouring values, so a date range has to be asked of every shard.">
+    <p class="stem">Which operation suffers under hashing by date?</p>
+    <button class="opt" data-ok>Range scan by date</button>
+    <button class="opt">Lookup by exact date</button>
+    <button class="opt">Insert of one row</button>
+  </div>
+  <div class="q" data-why="Range partitioning by an ever-increasing key sends all new rows to the last shard.">
+    <p class="stem">Range partitioning on created_at: what goes wrong?</p>
+    <button class="opt" data-ok>Newest shard takes writes</button>
+    <button class="opt">Old shards reject reads</button>
+    <button class="opt">Keys move every insert</button>
+  </div>
+  <div class="q" data-why="Many points per node average out uneven arcs, and a failed node's keys spread across many survivors.">
+    <p class="stem">What do virtual nodes improve?</p>
+    <button class="opt" data-ok>Evenness of load spread</button>
+    <button class="opt">Durability of every write</button>
+    <button class="opt">Ordering across all keys</button>
+  </div>
+  <div class="q" data-why="One key lives on one shard however many nodes exist. A suffix turns it into several keys that can land on different shards.">
+    <p class="stem">One restaurant's writes overload a shard. Fix?</p>
+    <button class="opt" data-ok>Add suffix to key</button>
+    <button class="opt">Add more idle nodes</button>
+    <button class="opt">Raise the write quorum</button>
+  </div>
+</div>
+
+<div class="interview">
+<p><strong>Say it out loud (2 minutes): "Your Postgres database is outgrowing one machine. How would you shard it?"</strong> Key points to hit: confirm you need it (replicas, caching, archiving first); pick the key from the main query patterns; hash vs range; many logical shards, not <code>% N</code>; hot keys; what you lose (cross-shard joins, transactions, unique constraints); how to migrate live.</p>
+<details>
+<summary>Model answer</summary>
+<p><em>"First I'd check that I really need to: read replicas fix read load, and archiving old rows fixes a lot of storage pressure, while sharding is hard to undo. If writes or data size still don't fit, I'd list the main queries and pick a partition key that most of them carry, with many distinct values and no single value dominating, such as customer ID. I'd hash it into many more logical shards than nodes, so growth means moving whole shards instead of rehashing keys. Queries without the key either scatter-gather, if rare, or get their own copy keyed differently. I'd watch for hot keys and split only those. I'd say plainly what we lose: cross-shard joins and transactions and global unique constraints. To migrate live, I'd backfill the new shards, replicate ongoing changes, compare the two, switch reads, then switch writes, with a way back at each step."</em></p>
+</details>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> Kleppmann &amp; Riccomini, <em>Designing Data-Intensive Applications</em> (RESOURCES.md), the Sharding chapter (called "Partitioning", Ch. 6, in the 1st edition). Optional: the consistent hashing chapter in Alex Xu's <em>System Design Interview, Vol. 1</em>, and the Dynamo paper's partitioning section.</p>
+
+<p class="next">New terms today are added to the <a href="../reference/glossary.html">glossary</a>.<br>
+<strong>Next lesson (Fri 25 Dec):</strong> design exercise — a distributed rate limiter.<br><br>
+💬 Anything unclear — the hash ring, the key choice, or live migration? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

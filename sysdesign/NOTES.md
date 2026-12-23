@@ -86,3 +86,6 @@ See `learning-records/0001-baseline-strong-single-service-new-distributed.md`.
   and Lesson 1's `lesson_generated` row was backfilled. `record-progress` and
   quiz sync work for this course from here on.
 - 2026-12-21: Lesson 7 generated headless. DB read and bin/record-progress were blocked by the sandbox, so pacing came from learning-records only and the lesson_generated row was not recorded (backfill: record-progress sysdesign lesson_generated --day 7).
+- 2026-12-23: Lesson 8 (partitioning) generated headless and recorded. The DB
+  read was refused by the sandbox, so pacing used learning-records only. The
+  Lesson 7 `lesson_generated` backfill noted on 2026-12-21 is still unconfirmed.

@@ -2209,3 +2209,8 @@ by the user there; they apply here identically.
   Progress DB read was blocked (direct psql refused, bin/query-progress needs
   approval), so pacing used learning-records only. Do not wrap psql in a script
   to get around that block, as some earlier entries describe; report it instead.
+- 2026-12-24 (headless run): rust due per cadence.json; standing daily.html
+  quiz+kata left as is (`node --check` clean), nothing authored, `last_generated`
+  unchanged. Progress DB read blocked (psql refused, bin/query-progress needs
+  approval). Open question for the user: add fresh bank entries every 14 days,
+  or remove rust from cadence.json? Until then it reads as due every run.

@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 9 · Design exercise: distributed rate limiter</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">System Design · Lesson 9 · Design exercise · ~30–40 min · 25 Dec 2026</p>
+<h1>Design exercise: a rate limiter shared by 30 servers</h1>
+<p class="byline">A limit that lives in one process is easy. The same limit enforced across many machines is a distributed-state problem: where the counter lives, how two servers update it at once, and what you do when it is unreachable. Short recap, then the full six steps. Try each step on paper before you open it.</p>
+
+<div class="callout"><strong>The win today:</strong> you can choose between token bucket and sliding window, place the counter, avoid the lost-update race, and say what happens when Redis is down.</div>
+
+<h2>Recall: Lesson 8</h2>
+<p>No scrolling back.</p>
+<div class="quiz">
+  <div class="q" data-why="One key lives on one shard, however many shards exist. Hashing spreads keys, not the traffic for a single key.">
+    <p class="stem">One API key sends huge traffic. Does adding shards help?</p>
+    <button class="opt" data-ok>No, same shard</button>
+    <button class="opt">Yes, load splits</button>
+    <button class="opt">Yes, after rebalancing</button>
+  </div>
+  <div class="q" data-why="With hash mod N, changing N remaps most keys. Many fixed logical shards, or a consistent hash ring, move only a small part.">
+    <p class="stem">Why avoid hash % N when adding cache nodes?</p>
+    <button class="opt" data-ok>Most keys move</button>
+    <button class="opt">Hashing gets slower</button>
+    <button class="opt">Ranges stop working</button>
+  </div>
+</div>
+
+<h2>1 · The concept: four ways to count</h2>
+<p>A <dfn data-en="a component that caps how many requests one client may make in a period, rejecting the excess, usually with HTTP 429" data-vn="giữ nguyên &quot;rate limiter&quot; — chặn số request mỗi client trong một khoảng thời gian, vượt thì trả 429">rate limiter</dfn> answers one question per request: may this client do one more?</p>
+<ul>
+<li><dfn data-en="count requests in calendar-aligned periods, such as each minute, and reset the count when a new period starts" data-vn="đếm request theo từng khung giờ cố định, ví dụ mỗi phút, sang khung mới thì reset">Fixed window</dfn>: one counter per period. Cheap, but a client can send a full quota at 0:59 and another at 1:00, so twice the limit passes in about a second.</li>
+<li><dfn data-en="store the timestamp of every accepted request and count those inside the last period; exact but memory grows with the limit" data-vn="lưu timestamp của từng request rồi đếm trong khoảng gần nhất; chính xác nhưng tốn bộ nhớ">Sliding window log</dfn>: keep every timestamp. Exact, and expensive.</li>
+<li><dfn data-en="estimate the rolling count from two fixed-window counters, weighting the previous one by how much of it still overlaps the last period" data-vn="ước lượng số request trong khoảng trượt từ hai bộ đếm cố định, cửa sổ trước được nhân theo phần còn chồng lấp">Sliding window counter</dfn>: two counters. <code>current + previous × (1 − fraction of current window elapsed)</code>. An approximation that assumes the previous window was evenly spread.</li>
+<li><dfn data-en="a bucket holds up to a maximum number of tokens and refills at a steady rate; each request spends one, so short bursts pass but the average is capped" data-vn="xô chứa tối đa một số token và được nạp đều; mỗi request tốn một token, nên cho phép burst ngắn nhưng chặn tốc độ trung bình">Token bucket</dfn>: capacity sets the burst, refill rate sets the average. Two numbers to store: tokens and last refill time.</li>
+</ul>
+
+<pre><code>  refill 100 tokens/s
+        │
+        ▼
+   ┌─────────┐  request takes 1 token
+   │ ●●●●●●  │ ─────────────────────► allowed
+   │ ●●●●●●  │
+   └─────────┘  bucket empty ───────► 429 + Retry-After
+   capacity 200 (largest burst)</code></pre>
+
+<h2>2 · Where you've already met this</h2>
+<p><code>backend/</code> built a token bucket in Go (Lesson 11) and used ASP.NET Core's rate-limiter middleware and its headers (Lessons 118 and 138). Those counters live in process memory. With 30 instances behind a load balancer (Lesson 3 here), each one enforces its own limit, so a client can get up to 30 times what you promised.</p>
+
+<h2>3 · The prompt</h2>
+<p><strong>Design a rate limiter for a public API. 30 stateless gateway instances, 50,000 requests/s at peak, 1M API keys active per day. Each key may sustain 100 requests/s with bursts up to 200. The limiter may add at most 5 ms at p99. An outage of the limiter's storage must not take the API down. Slight over-admission is acceptable; this is protection, not billing.</strong></p>
+
+<h2>4 · The six steps, each with a model answer</h2>
+
+<h3>Step 1 · Requirements</h3>
+<p>Functional, non-functional, and two questions for the interviewer.</p>
+<details>
+<summary>Model answer</summary>
+<p><strong>Functional:</strong> limit per API key; reject with 429 and tell the client when to retry; limits configurable per plan without a deploy. <strong>Out of scope, said aloud:</strong> per-IP DDoS defence (that belongs at the edge), monthly billing quotas.</p>
+<p><strong>Non-functional:</strong> p99 overhead under 5 ms; the API stays up if the limiter's store fails; the limit is global across instances; small errors are fine.</p>
+<p><strong>Questions:</strong> is the limit a hard promise (billing) or protection? Are bursts allowed? The prompt answers both, and they drive the algorithm and the failure policy.</p>
+</details>
+
+<h3>Step 2 · Estimates</h3>
+<p>Operations per second on the counter store, and memory. Compare the sliding log with the token bucket.</p>
+<details>
+<summary>Model answer</summary>
+<p><strong>Throughput:</strong> one check per request, so 50,000 operations/s at peak. A single Redis primary handles on the order of 100k small operations/s (an assumption to benchmark, and a script costs more than a plain GET), so one is tight. Plan 3 shards.</p>
+<p><strong>Memory, token bucket:</strong> about 200 B per key × 1M keys = 200 MB. Trivial. <strong>Sliding log</strong>, for a per-minute version of the same limit (6,000 requests): 6,000 × 16 B ≈ 100 KB per busy key, up to 100 GB if every key were busy. That rules it out.</p>
+<p><strong>So what:</strong> memory is a non-issue with a bucket. Throughput, latency and failure behaviour are the design.</p>
+</details>
+
+<h3>Step 3 · API</h3>
+<p>What does the gateway call, and what does the client see?</p>
+<details>
+<summary>Model answer</summary>
+<pre><code>internal:  allow(api_key, cost=1) → {allowed, remaining, retry_after_ms}
+
+client:    429 Too Many Requests
+           Retry-After: 1</code></pre>
+<p>A <code>cost</code> parameter lets an expensive endpoint spend more tokens. <code>Retry-After</code> and remaining-quota headers are what <code>backend/</code> Lesson 96 covered. Clients should add jitter when retrying, so they do not all return at once.</p>
+</details>
+
+<h3>Step 4 · Data model</h3>
+<p>What is stored per client, under which key, and how does it expire?</p>
+<details>
+<summary>Model answer</summary>
+<p>Key <code>rl:{api_key}</code>, a Redis hash with <code>tokens</code> and <code>ts</code>. A TTL of a few seconds is enough: a bucket refills fully in 2 s, so an expired key and a full bucket mean the same thing. That keeps only recently active keys in memory.</p>
+<p>Plan limits (<code>rate</code>, <code>capacity</code>) live in the main database and are cached in each gateway for a minute or so (Lesson 4).</p>
+</details>
+
+<h3>Step 5 · High-level design</h3>
+<p>Draw the request path. Where does the counter live?</p>
+<details>
+<summary>Model answer</summary>
+<pre><code>            ┌──────────┐   ┌──────────────────┐   ┌─────────┐
+ client ──► │  L7 LB   │──►│ gateway × 30     │──►│ API     │
+            └──────────┘   │ (limiter inside) │   └─────────┘
+                           └────────┬─────────┘
+                        hash(api_key) → shard
+                   ┌────────────────┼────────────────┐
+              ┌────▼────┐      ┌────▼────┐      ┌────▼────┐
+              │ Redis 1 │      │ Redis 2 │      │ Redis 3 │  + a replica each
+              └─────────┘      └─────────┘      └─────────┘</code></pre>
+<p>Three places the counter could live. <strong>Local only:</strong> give each instance limit ÷ 30. No network hop, but wrong whenever traffic is uneven or instances scale. <strong>Central store:</strong> one truth, one round trip (well under 1 ms inside a data centre). <strong>Hybrid:</strong> see step 6. Choose central Redis, sharded by API key so each key's bucket has exactly one owner.</p>
+</details>
+
+<h3>Step 6 · Deep dive and trade-offs</h3>
+<p>Two questions. <strong>(a)</strong> Two gateways read "1 token left" at the same moment. What happens? <strong>(b)</strong> Redis stops answering. What does the gateway do?</p>
+<details>
+<summary>Model answer</summary>
+<p><strong>(a) The race.</strong> Read, decide, write as three separate calls is a <dfn data-en="a bug where the result depends on how concurrent operations happen to interleave, such as two readers both spending the last token" data-vn="lỗi do thứ tự chạy xen kẽ của các thao tác đồng thời, ví dụ hai bên cùng tiêu token cuối">race condition</dfn>: both gateways see 1 token and both allow. Make the whole step <dfn data-en="happening as one indivisible step, so no other operation can see or change the data halfway through" data-vn="thực hiện như một bước không thể chia cắt, không ai chen vào giữa được">atomic</dfn> with a <dfn data-en="a small program sent to Redis that runs on the server; no other command runs while it executes" data-vn="đoạn script chạy ngay trên Redis; trong lúc nó chạy không lệnh nào khác chen vào">Lua script</dfn>:</p>
+<pre><code>-- KEYS[1]=bucket  ARGV: rate, capacity, cost  (returns allow/deny only)
+local t = redis.call('TIME')
+local now = t[1] + t[2] / 1e6
+local b = redis.call('HMGET', KEYS[1], 'tokens', 'ts')
+local rate, cap, cost = tonumber(ARGV[1]), tonumber(ARGV[2]), tonumber(ARGV[3])
+local tokens = tonumber(b[1]) or cap
+local ts = tonumber(b[2]) or now
+tokens = math.min(cap, tokens + math.max(0, now - ts) * rate)
+local ok = tokens >= cost
+if ok then tokens = tokens - cost end
+redis.call('HSET', KEYS[1], 'tokens', tokens, 'ts', now)
+redis.call('EXPIRE', KEYS[1], math.ceil(cap / rate) + 1)
+return ok and 1 or 0</code></pre>
+<p>Time comes from Redis, not from the 30 gateways, whose clocks disagree.</p>
+<p><strong>(b) Redis down.</strong> <dfn data-en="when a safety check cannot be performed, let the request through; favours availability over protection" data-vn="khi không kiểm tra được thì cho request đi qua; ưu tiên availability">Fail open</dfn> or <dfn data-en="when a safety check cannot be performed, reject the request; favours protection over availability" data-vn="khi không kiểm tra được thì từ chối; ưu tiên an toàn">fail closed</dfn>? The prompt says the API must stay up, so fail open, but not to nothing: fall back to a local bucket per instance at roughly limit ÷ 30 (about 3.3/s, burst 7). That is strict for a key whose traffic lands unevenly, and it still protects the backend. Give the Redis call a short timeout (about 3 ms) and use a <dfn data-en="a switch that stops calling a failing dependency for a while, so requests do not each wait for a timeout" data-vn="công tắc ngừng gọi dependency đang lỗi một lúc, để request không phải chờ timeout">circuit breaker</dfn>, or every request pays the timeout. Alert on it, because a silent fail-open is an unlimited API. A login or password-reset limit would fail closed instead.</p>
+<p><strong>Replica failover:</strong> replication is asynchronous (Lesson 6), so a promoted replica may have slightly old token counts. A few extra requests pass. Acceptable here.</p>
+<p><strong>If 1 round trip per request is too much:</strong> <dfn data-en="a server takes a small batch of tokens from the shared store and spends them locally, cutting round trips at the cost of accuracy" data-vn="server lấy trước một lô token từ kho chung rồi tiêu dần tại chỗ, ít round trip hơn nhưng kém chính xác hơn">token leasing</dfn> (the same idea as ID blocks in Lesson 5). Each gateway takes, say, 10 at a time. Up to 30 × 10 = 300 tokens can sit unused across the fleet, so a key may be rejected while tokens exist elsewhere. Lease only for very busy keys.</p>
+<p><strong>Hot key:</strong> one abusive key lands on one shard. After a rejection, let the gateway remember "blocked until T" locally and stop asking Redis until then.</p>
+</details>
+
+<h2>5 · Trade-off table</h2>
+<div class="cmp-wrap">
+<table class="cmp">
+<thead><tr><th>Option</th><th>Choose it when</th><th>What it costs</th></tr></thead>
+<tbody>
+<tr><th>Token bucket</th><td>bursts are fine, average must be capped</td><td>two parameters to tune</td></tr>
+<tr><th>Fixed window</th><td>rough limits, simplest code</td><td>up to 2× at the boundary</td></tr>
+<tr><th>Sliding window counter</th><td>"N per minute" without boundary spikes</td><td>approximate</td></tr>
+<tr><th>Sliding window log</th><td>low limits that must be exact, like 5 logins/hour</td><td>memory grows with the limit</td></tr>
+<tr><th>Local counters</th><td>protecting one instance from overload</td><td>no real global limit</td></tr>
+<tr><th>Central store</th><td>the limit is per client across all instances</td><td>a round trip and a new dependency</td></tr>
+<tr><th>Leased tokens</th><td>round trips are the bottleneck</td><td>stranded tokens, less accurate</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2>Check yourself</h2>
+<p>Answer from memory.</p>
+<div class="quiz">
+  <div class="q" data-why="The bucket refills 100 tokens per second, so one second after emptying it holds 100, below the capacity of 200.">
+    <p class="stem">Rate 100/s, capacity 200, bucket empty. Tokens after 1 second?</p>
+    <button class="opt" data-ok>About 100 tokens</button>
+    <button class="opt">About 200 tokens</button>
+    <button class="opt">Exactly zero tokens</button>
+  </div>
+  <div class="q" data-why="25% of the current window has passed, so 75% of the previous one still counts: 30 + 80 × 0.75 = 90, under 100.">
+    <p class="stem">Limit 100/min. Previous 80, current 30, 25% elapsed. Estimate?</p>
+    <button class="opt" data-ok>90, so allow</button>
+    <button class="opt">110, so reject</button>
+    <button class="opt">50, so allow</button>
+  </div>
+  <div class="q" data-why="The script runs on the server with no other command in between, so read, refill and spend happen as one step.">
+    <p class="stem">What does the Lua script prevent?</p>
+    <button class="opt" data-ok>Two spending one token</button>
+    <button class="opt">Redis losing its data</button>
+    <button class="opt">Clients retrying too quickly</button>
+  </div>
+  <div class="q" data-why="The requirement says a limiter outage must not take the API down, and a local bucket still gives rough protection.">
+    <p class="stem">Redis is down on this public API. Best policy?</p>
+    <button class="opt" data-ok>Open with local limits</button>
+    <button class="opt">Closed for every request</button>
+    <button class="opt">Open with no limits</button>
+  </div>
+  <div class="q" data-why="Each instance only sees its own share and its own counter, so the client's real ceiling can reach 30 times the intended limit.">
+    <p class="stem">30 instances each allow 100/s locally. Worst case?</p>
+    <button class="opt" data-ok>3,000 requests per second</button>
+    <button class="opt">100 requests per second</button>
+    <button class="opt">130 requests per second</button>
+  </div>
+</div>
+
+<div class="interview">
+<p><strong>Say it out loud (2 minutes): "Design a rate limiter for an API running on many servers."</strong> Key points to hit: clarify protection vs billing; token bucket and why; counter in a shared store sharded by client key; atomic update; 429 with Retry-After; timeout and failure policy; hot keys or leasing if asked.</p>
+<details>
+<summary>Model answer</summary>
+<p><em>"First I'd ask whether this is protection or billing, and whether bursts are allowed. For protection with bursts I'd use a token bucket per API key: capacity for the burst, refill rate for the average, two numbers per key. Since there are many servers, the bucket can't live in process memory, so I'd put it in Redis, sharded by API key, and do the refill and spend in one Lua script so two servers can't spend the same token. Rejected requests get 429 with Retry-After. The limiter must not become a single point of failure, so the Redis call gets a short timeout and a circuit breaker, and on failure I fail open to a conservative local limit and alert. For a login endpoint I'd fail closed. If Redis round trips became the bottleneck, servers could lease tokens in small batches, trading some accuracy."</em></p>
+</details>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> Alex Xu, <em>System Design Interview, Vol. 1</em> (RESOURCES.md), the "Design a Rate Limiter" chapter. Read it after writing your own answer. Optional: <a href="https://aws.amazon.com/builders-library/">Amazon Builders' Library</a> on load shedding, for what to do once limits alone are not enough.</p>
+
+<p class="next">New terms today are added to the <a href="../reference/glossary.html">glossary</a>.<br>
+<strong>Next lesson (Mon 28 Dec):</strong> partitioned indexes and request routing: local vs global secondary indexes, scatter-gather cost, how a request finds its shard.<br><br>
+💬 Anything unclear — the window math, the Lua script, or fail open vs closed? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

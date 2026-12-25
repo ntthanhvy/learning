@@ -18,6 +18,7 @@
     { n: 6, date: "2026-12-18", title: "Replication I: leader–follower", file: "lessons/0006-replication-leader-follower.html" },
     { n: 7, date: "2026-12-21", title: "Replication II: multi-leader & leaderless", file: "lessons/0007-replication-multi-leader-and-quorums.html" },
     { n: 8, date: "2026-12-23", title: "Partitioning (sharding)", file: "lessons/0008-partitioning-and-consistent-hashing.html" },
+    { n: 9, date: "2026-12-25", title: "Design exercise: distributed rate limiter", file: "lessons/0009-design-distributed-rate-limiter.html" },
   ];
 
   const REFS = [

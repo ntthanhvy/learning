@@ -89,3 +89,7 @@ See `learning-records/0001-baseline-strong-single-service-new-distributed.md`.
 - 2026-12-23: Lesson 8 (partitioning) generated headless and recorded. The DB
   read was refused by the sandbox, so pacing used learning-records only. The
   Lesson 7 `lesson_generated` backfill noted on 2026-12-21 is still unconfirmed.
+- 2026-12-25: Lesson 9 (design: distributed rate limiter) generated and
+  recorded. bin/query-progress needs approval, so pacing used learning-records
+  only and no recall targets came from quiz data. The Lua script in the lesson
+  was not run against a Redis server.

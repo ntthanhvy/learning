@@ -2218,3 +2218,8 @@ by the user there; they apply here identically.
   as is (`node --check` clean), nothing authored, `last_generated` unchanged.
   Progress DB read needs approval; no workaround attempted. The 12-24 question
   is still open: fresh bank entries every 14 days, or drop rust from cadence.json?
+- 2026-12-26 (headless run): rust due per cadence.json; standing quiz+kata left
+  as is (`node --check` clean), nothing authored, `last_generated` unchanged.
+  Progress DB read blocked (psql refused, bin/query-progress needs approval); no
+  workaround attempted. The 12-24 question is still open: fresh bank entries
+  every 14 days, or drop rust from cadence.json?

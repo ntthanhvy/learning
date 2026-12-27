@@ -2223,3 +2223,6 @@ by the user there; they apply here identically.
   Progress DB read blocked (psql refused, bin/query-progress needs approval); no
   workaround attempted. The 12-24 question is still open: fresh bank entries
   every 14 days, or drop rust from cadence.json?
+- 2026-12-27 (headless run): same outcome; the 12-24 question is still open.
+  DB read refused, so used learning-records and the committed
+  assets/progress.js export (generated 12-26).

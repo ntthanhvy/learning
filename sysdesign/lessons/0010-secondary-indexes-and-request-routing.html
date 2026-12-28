@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 10 · Partitioned indexes &amp; request routing</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">System Design · Lesson 10 · Concept · ~30–40 min · 28 Dec 2026</p>
+<h1>Partitioned indexes and request routing</h1>
+<p class="byline">Lesson 8 picked one partition key. That works for queries that carry the key. Today covers the other queries, and how any request finds its shard.</p>
+
+<div class="callout"><strong>The win today:</strong> you can choose between a local and a global secondary index using numbers, and explain how a request reaches the right shard, even just after shards have moved.</div>
+
+<h2>Recall: Lessons 8 and 9</h2>
+<p>No scrolling back. If the rate limiter exercise is still unfinished, answer these first and return to it later.</p>
+<div class="quiz">
+  <div class="q" data-why="Lesson 8: orders are keyed by customer_id, so a restaurant's orders are spread over every shard.">
+    <p class="stem">Orders are sharded by customer_id. Which query hits every shard?</p>
+    <button class="opt" data-ok>One restaurant's orders</button>
+    <button class="opt">One customer's orders</button>
+    <button class="opt">One customer's address</button>
+  </div>
+  <div class="q" data-why="Lesson 9: read-then-write from two servers can both pass the check. One atomic step on the store closes the gap.">
+    <p class="stem">Two servers over-admit by reading then writing a counter. Fix?</p>
+    <button class="opt" data-ok>Make update atomic</button>
+    <button class="opt">Add more servers</button>
+    <button class="opt">Lengthen the window</button>
+  </div>
+</div>
+
+<h2>1 · The problem</h2>
+<p>A <dfn data-en="an extra lookup structure on a column other than the primary key, so queries by that column avoid scanning every row" data-vn="cấu trúc tra cứu phụ trên một cột khác khoá chính, để truy vấn theo cột đó khỏi phải quét mọi dòng">secondary index</dfn> in one Postgres server is easy. After sharding, you must decide where the index entries live, because they are organised by a column that is <em>not</em> the <dfn data-en="the field whose value decides which shard a row lives on" data-vn="cột quyết định dòng nằm ở shard nào">partition key</dfn>. There are two answers.</p>
+
+<h2>2 · Local or global</h2>
+<p>A <dfn data-en="each shard indexes only its own rows; writes stay on one shard, but a query by that column must ask all shards" data-vn="mỗi shard chỉ index dữ liệu của chính nó; ghi chỉ đụng một shard, nhưng truy vấn theo cột đó phải hỏi mọi shard">local index</dfn> (also called document-partitioned) sits next to the rows it covers. A <dfn data-en="one index over all rows, itself partitioned by the indexed value; a lookup reads one index shard, but a write may update a different shard from the row" data-vn="một index chung cho mọi dòng, được chia theo chính giá trị được index; đọc chỉ hỏi một shard, nhưng ghi có thể phải cập nhật shard khác với dòng dữ liệu">global index</dfn> (term-partitioned) is partitioned by the indexed value itself.</p>
+
+<pre><code>LOCAL: query "restaurant 42" asks everyone
+   router ──┬──► shard 1 [rows | index of shard 1's rows]
+            ├──► shard 2 [rows | index of shard 2's rows]
+            └──► shard 3 [rows | index of shard 3's rows]
+
+GLOBAL: query "restaurant 42" asks one index shard
+   router ─────► index shard B  [restaurant 42 → order 7, order 9]
+   write order 9 ──► data shard 1 ──(later)──► index shard B</code></pre>
+
+<p>A global index can be updated in the same transaction, which needs a cross-shard commit (slow and fragile, Lesson 17), or <dfn data-en="applied after the original write has committed, so the copy lags behind for a short time" data-vn="cập nhật sau khi lần ghi gốc đã commit, nên bản copy bị trễ một chút">asynchronously</dfn>, which is the common choice. Then the index is stale for a moment. DynamoDB's global secondary indexes work this way: their reads are eventually consistent.</p>
+
+<h3>What scatter-gather really costs</h3>
+<p><dfn data-en="sending a query to every shard and combining the answers" data-vn="gửi truy vấn tới mọi shard rồi gộp kết quả">Scatter-gather</dfn> costs more than extra queries. You wait for the <em>slowest</em> shard. Suppose each shard is slow only 1% of the time (its <dfn data-en="the latency that 99 percent of requests stay under; the slowest 1 percent are worse than this" data-vn="mức độ trễ mà 99% request nằm dưới; 1% chậm nhất tệ hơn mức này">p99</dfn>), independently:</p>
+<pre><code>shards asked   chance at least one is slow   (1 − 0.99^N)
+      1                     1%
+     16                   ~15%
+    100                   ~63%</code></pre>
+<p>This is <dfn data-en="when a request fans out to many servers, rare slowness on any one of them becomes common slowness for the whole request" data-vn="khi một request toả ra nhiều server, sự chậm hiếm gặp ở từng máy trở thành chuyện thường xuyên của cả request">tail latency amplification</dfn>. A rare query can afford it. A frequent one cannot, because every shard also pays for every call.</p>
+
+<h2>3 · Request routing</h2>
+<p><dfn data-en="working out which node should receive a request for a given key" data-vn="xác định node nào phải nhận request cho một key">Request routing</dfn> has three common shapes:</p>
+<ol>
+  <li><strong>Any node forwards.</strong> The client calls any node, which passes the request on. Cassandra does this: nodes share who owns what by <dfn data-en="nodes periodically exchange what they know with a few random peers until the information reaches everyone" data-vn="các node định kỳ trao đổi thông tin với vài node ngẫu nhiên cho đến khi cả cụm đều biết">gossip</dfn>.</li>
+  <li><strong>A <dfn data-en="a proxy layer that holds the shard map and forwards each request to the owning shard" data-vn="lớp proxy giữ shard map và chuyển request tới đúng shard">routing tier</dfn>.</strong> A proxy sits in front, like <code>mongos</code> in MongoDB.</li>
+  <li><strong>A <dfn data-en="a client library that keeps its own copy of the shard map and connects straight to the owning node" data-vn="thư viện client tự giữ bản sao shard map và kết nối thẳng tới node sở hữu">partition-aware client</dfn>.</strong> It skips the extra hop. Redis Cluster clients cache the slot map and are redirected with <code>MOVED</code> when wrong.</li>
+</ol>
+<p>All three need a <dfn data-en="the table that says which node currently owns each shard" data-vn="bảng cho biết node nào đang giữ shard nào">shard map</dfn>. Many systems keep the authoritative copy in a <dfn data-en="a small, strongly consistent, replicated store such as etcd or ZooKeeper, used for cluster metadata and leadership" data-vn="kho nhỏ, nhất quán mạnh, có replica như etcd hoặc ZooKeeper, dùng để giữ metadata của cụm và chọn leader">coordination service</dfn>, and routers subscribe to changes.</p>
+<p>Cached maps go stale. So the <em>shard node</em> must check ownership and refuse keys it no longer owns. The router then refreshes its map and retries. Never let an old owner silently accept a write.</p>
+
+<h2>4 · Where you've already met this</h2>
+<p>Kafka producers (<code>dataeng/</code>) are partition-aware clients: they fetch metadata and send straight to the partition leader. A second copy of orders fed by the outbox (<code>backend/</code>) is a global index you maintain yourself.</p>
+
+<h2>5 · Trade-off table</h2>
+<div class="cmp-wrap">
+<table class="cmp">
+<thead><tr><th>Option</th><th>Choose it when</th><th>What it costs</th></tr></thead>
+<tbody>
+<tr><th>Local index</th><td>writes are heavy, the query is rare, or it already carries the partition key</td><td>other queries fan out to all shards</td></tr>
+<tr><th>Global index, async</th><td>the query is frequent and tolerates a little lag</td><td>stale reads; a pipeline to run and repair</td></tr>
+<tr><th>Global index, sync</th><td>the index must never disagree with the data</td><td>cross-shard commits on writes</td></tr>
+<tr><th>Any node forwards</th><td>you want simple clients</td><td>an extra hop; nodes must share the map</td></tr>
+<tr><th>Routing tier</th><td>many languages of clients, central control</td><td>one more tier to scale and keep available</td></tr>
+<tr><th>Aware client</th><td>latency matters and you control clients</td><td>smarter libraries that must handle stale maps</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2>6 · Design exercise</h2>
+<p><strong>Prompt.</strong> Food-delivery orders are sharded 16 ways by <code>customer_id</code>. Two new needs: (1) 20,000 restaurant tablets each poll their live orders every 5 seconds; (2) support staff look up an order by <code>payment_ref</code>, about 5 times per second. Order writes peak at 3,500/s. An order stays live for about 40 minutes, with new orders peaking near 580/s and about 2 KB each. For each need, pick an index type and show the numbers. Say what can go wrong. Write your answer first.</p>
+<details>
+<summary>Model answer</summary>
+<p><strong>Support lookup: local index.</strong> 5/s × 16 shards = 80 small shard queries per second, which is nothing. A person waiting an extra 50 ms does not care. Writes stay single-shard. Building a global index here would be effort with no payoff.</p>
+<p><strong>Restaurant tablets: global index.</strong> 20,000 ÷ 5 s = 4,000 reads/s. With local indexes that is 4,000 × 16 = 64,000 shard queries/s, and about 15% of polls would wait on some shard's slow 1%. Instead keep a <em>live orders</em> store partitioned by <code>restaurant_id</code>, so a poll reads one shard.</p>
+<p><strong>Size it.</strong> 580/s × 2,400 s ≈ 1.4M live orders × 2 KB ≈ 2.8 GB. It is small, so a few shards are plenty. It takes up to 3,500 updates/s, the same as the source.</p>
+<p><strong>Feed it</strong> from the outbox or <dfn data-en="reading a database's change log and publishing each change for other systems to apply" data-vn="đọc change log của database và phát từng thay đổi cho hệ thống khác áp dụng">change data capture</dfn>. Delete entries once an order is delivered or cancelled.</p>
+<p><strong>What can go wrong.</strong> (a) Lag: a new order appears a few seconds late, so alert on lag. (b) Duplicates and reordering: store an order version and ignore anything not newer, or "preparing" could overwrite "picked up". Keep a short-lived marker for removed orders so a late event cannot bring one back. (c) The store is lost or drifts: it is derived data, so rebuild it from the order shards.</p>
+<p><strong>Say the trade out loud:</strong> you pay one extra write per change and a little staleness to turn 64,000 shard queries into 4,000.</p>
+</details>
+
+<h2>Check yourself</h2>
+<p>Answer from memory.</p>
+<div class="quiz">
+  <div class="q" data-why="Each shard indexes its own rows, so matches for the value can be on any shard.">
+    <p class="stem">With local indexes, a query by a non-key column asks whom?</p>
+    <button class="opt" data-ok>Every single shard</button>
+    <button class="opt">One index shard</button>
+    <button class="opt">The busiest shard</button>
+  </div>
+  <div class="q" data-why="The row and its index entry can live on different shards, so one write touches both.">
+    <p class="stem">What gets more expensive with a global index?</p>
+    <button class="opt" data-ok>Writing a row</button>
+    <button class="opt">Reading by value</button>
+    <button class="opt">Hashing the key</button>
+  </div>
+  <div class="q" data-why="1 − 0.99^100 is about 0.63.">
+    <p class="stem">100 shards, each slow 1% of the time. Requests hitting a slow one?</p>
+    <button class="opt" data-ok>About 63 percent</button>
+    <button class="opt">About 1 percent</button>
+    <button class="opt">About 99 percent</button>
+  </div>
+  <div class="q" data-why="The shard node refuses keys it no longer owns; the router refreshes its map and retries.">
+    <p class="stem">A router's shard map is stale. What protects the data?</p>
+    <button class="opt" data-ok>Old owner refuses</button>
+    <button class="opt">Client waits longer</button>
+    <button class="opt">Router guesses again</button>
+  </div>
+</div>
+
+<div class="interview">
+<p><strong>Say it out loud (2 minutes): "You sharded by user ID. Now you need to search by email. What do you do?"</strong></p>
+<details>
+<summary>Key points and model answer</summary>
+<p>Hit: how often and how fresh; local index with fan-out vs a lookup keyed by email; uniqueness; lag and rebuild.</p>
+<p><em>"First I'd ask how often we query by email. If it's a rare admin search, a local index on each shard and a fan-out is fine. If it's login, it's frequent, so I'd keep a lookup table partitioned by email that maps to user ID: one hop to find the ID, one to fetch the user. Email must also be unique, and an asynchronously updated index can't enforce that, so at signup I'd first claim the email in the lookup table with a unique constraint, then create the user, and clean up claims whose user never got created."</em></p>
+</details>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> Kleppmann &amp; Riccomini, <em>Designing Data-Intensive Applications</em> (RESOURCES.md), the Sharding chapter, sections on secondary indexes and request routing (in the 1st edition: Ch. 6, "Partitioning").</p>
+
+<p class="next">New terms today are added to the <a href="../reference/glossary.html">glossary</a>.<br>
+<strong>Next lesson (Wed 30 Dec):</strong> partial failure — networks and clocks.<br><br>
+💬 Unsure about local vs global, or stale routing? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

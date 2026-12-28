@@ -19,6 +19,7 @@
     { n: 7, date: "2026-12-21", title: "Replication II: multi-leader & leaderless", file: "lessons/0007-replication-multi-leader-and-quorums.html" },
     { n: 8, date: "2026-12-23", title: "Partitioning (sharding)", file: "lessons/0008-partitioning-and-consistent-hashing.html" },
     { n: 9, date: "2026-12-25", title: "Design exercise: distributed rate limiter", file: "lessons/0009-design-distributed-rate-limiter.html" },
+    { n: 10, date: "2026-12-28", title: "Partitioned indexes & request routing", file: "lessons/0010-secondary-indexes-and-request-routing.html" },
   ];
 
   const REFS = [

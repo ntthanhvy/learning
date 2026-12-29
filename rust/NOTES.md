@@ -2226,3 +2226,8 @@ by the user there; they apply here identically.
 - 2026-12-27 (headless run): same outcome; the 12-24 question is still open.
   DB read refused, so used learning-records and the committed
   assets/progress.js export (generated 12-26).
+- 2026-12-29 (headless run): rust due; standing quiz+kata left as is (`node --check`
+  clean), nothing authored, `last_generated` unchanged. Progress DB read blocked
+  (psql refused, bin/query-progress needs approval); the committed
+  assets/progress.js export (12-28) shows no rust activity after 2026-07-11.
+  The 12-24 question is still open.

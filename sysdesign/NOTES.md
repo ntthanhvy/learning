@@ -93,3 +93,6 @@ See `learning-records/0001-baseline-strong-single-service-new-distributed.md`.
   recorded. bin/query-progress needs approval, so pacing used learning-records
   only and no recall targets came from quiz data. The Lua script in the lesson
   was not run against a Redis server.
+- 2026-12-30: Lesson 11 (networks and clocks) generated and recorded. The DB
+  read was not available (bin/query-progress needs approval), so pacing used
+  learning-records only and recall questions were not based on quiz data.

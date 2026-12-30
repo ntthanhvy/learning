@@ -2231,3 +2231,6 @@ by the user there; they apply here identically.
   (psql refused, bin/query-progress needs approval); the committed
   assets/progress.js export (12-28) shows no rust activity after 2026-07-11.
   The 12-24 question is still open.
+- 2026-12-30 (headless run): rust due; standing quiz+kata left as is (`node --check`
+  clean), nothing authored, `last_generated` unchanged. Progress DB read needs
+  approval; no workaround attempted. The 12-24 question is still open.

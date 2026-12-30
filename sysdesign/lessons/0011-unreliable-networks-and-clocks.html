@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 11 · Partial failure: networks &amp; clocks</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">System Design · Lesson 11 · Concept · ~30–40 min · 30 Dec 2026</p>
+<h1>Partial failure: networks and clocks</h1>
+<p class="byline">Lessons 6 to 10 spread data over many machines. Today asks what those machines can actually know about each other. The answer is less than you would like.</p>
+
+<div class="callout"><strong>The win today:</strong> you can pick a failure timeout and defend it with numbers, and explain why timestamps from two machines cannot tell you which event happened first.</div>
+
+<h2>Recall: Lessons 6, 7 and 10</h2>
+<p>Answer before scrolling.</p>
+<div class="quiz">
+  <div class="q" data-why="Lesson 6: an asynchronous leader acknowledges before followers have the write, so promoting a follower can drop it.">
+    <p class="stem">An async leader crashes and a follower is promoted. Risk?</p>
+    <button class="opt" data-ok>Acknowledged writes vanish</button>
+    <button class="opt">Reads become linearizable</button>
+    <button class="opt">Followers refuse reads</button>
+  </div>
+  <div class="q" data-why="Lesson 7: last-write-wins keeps the highest timestamp and silently drops the rest.">
+    <p class="stem">What does last-write-wins do with concurrent writes?</p>
+    <button class="opt" data-ok>Silently drops some</button>
+    <button class="opt">Merges all values</button>
+    <button class="opt">Rejects both writes</button>
+  </div>
+  <div class="q" data-why="Lesson 10: the old owner must check ownership and refuse, then the router refreshes its map.">
+    <p class="stem">A router's shard map is stale. Who must refuse?</p>
+    <button class="opt" data-ok>The old owner</button>
+    <button class="opt">The calling client</button>
+    <button class="opt">The new owner</button>
+  </div>
+</div>
+
+<h2>1 · Partial failure</h2>
+<p>On one machine, a crash usually takes everything down at once. Across machines you get <dfn data-en="some parts of a system fail while others keep working, and the working parts often cannot tell what failed" data-vn="một phần hệ thống hỏng trong khi phần khác vẫn chạy, và phần còn chạy thường không biết cái gì hỏng">partial failure</dfn>. You send a request and hear nothing back. Which of these happened?</p>
+
+<pre><code>  A ──── request ────► B
+  A ◄─── (silence) ─── B
+
+  1. request lost or stuck in a queue     B never did the work
+  2. B crashed before doing it            B never did the work
+  3. B is paused, will do it later        B will do the work
+  4. B did it, the reply was lost         B already did the work</code></pre>
+
+<p>From A's side all four look the same. So a <dfn data-en="a limit on how long to wait for a reply before giving up" data-vn="giới hạn thời gian chờ phản hồi trước khi bỏ cuộc">timeout</dfn> means "I don't know", never "it failed". That is why a retried write needs the idempotency key you learned in <code>backend/</code>.</p>
+
+<p>Ordinary networks give <dfn data-en="no upper limit on how long a message can take to arrive" data-vn="không có giới hạn trên cho thời gian một message đến nơi">unbounded delay</dfn>: queues in switches, kernels and apps can hold a packet for a long time. A <dfn data-en="a network fault that cuts some nodes off from others while each side keeps running" data-vn="lỗi mạng làm một số node mất liên lạc với phần còn lại trong khi hai bên vẫn chạy">network partition</dfn> is the extreme case. A node can also stop by itself: a <dfn data-en="a process stops running for a while, for example during garbage collection or a VM migration, then resumes without noticing" data-vn="process đứng hình một lúc, ví dụ do GC hoặc VM bị migrate, rồi chạy tiếp mà không hề biết">process pause</dfn> can last seconds.</p>
+
+<h2>2 · Detecting failure</h2>
+<p>A <dfn data-en="the part of a system that decides whether another node is dead, usually from missed periodic messages" data-vn="phần quyết định một node đã chết hay chưa, thường dựa vào các heartbeat bị lỡ">failure detector</dfn> usually listens for a <dfn data-en="a small message a node sends at a fixed interval to show it is still alive" data-vn="message nhỏ gửi định kỳ để báo node còn sống">heartbeat</dfn> and suspects the node after some silence. It can only guess, and the timeout sets which mistake you make more often.</p>
+<div class="cmp-wrap">
+<table class="cmp">
+<thead><tr><th>Timeout</th><th>Good</th><th>Bad</th></tr></thead>
+<tbody>
+<tr><th>Short</th><td>real crashes are handled quickly</td><td>slow nodes are declared dead; their work moves to others, which can overload them too</td></tr>
+<tr><th>Long</th><td>few false alarms</td><td>users wait through every real crash</td></tr>
+</tbody>
+</table>
+</div>
+<p>There is no correct constant. Measure reply times and pauses, then choose. Some systems adapt: Cassandra scores suspicion from the recent spread of heartbeat gaps.</p>
+<p>Also, a node declared dead may be alive. It can wake from a pause and keep writing as if nothing happened. The storage it writes to has to refuse it. Lesson 15 gives the tool (fencing tokens).</p>
+
+<h2>3 · Two kinds of clock</h2>
+<p>A <dfn data-en="the clock that reports the current date and time; it can jump forwards or backwards when corrected" data-vn="đồng hồ cho biết ngày giờ hiện tại; có thể nhảy tới hoặc lùi khi bị chỉnh">wall clock</dfn> answers "what time is it?". A <dfn data-en="a clock that only moves forwards and is meaningful only for measuring elapsed time on one machine" data-vn="đồng hồ chỉ chạy tới, chỉ dùng để đo khoảng thời gian trên một máy">monotonic clock</dfn> answers "how long did that take?".</p>
+<pre><code>// Go: time.Now() carries a monotonic reading, so this is safe
+start := time.Now()
+doWork()
+elapsed := time.Since(start)
+// .NET: use Stopwatch, not DateTime.UtcNow subtraction
+// Python: use time.monotonic(), not time.time()</code></pre>
+<p>Machines sync wall clocks with <dfn data-en="Network Time Protocol: a machine asks time servers for the time and corrects its own clock" data-vn="giao thức để máy hỏi time server và chỉnh lại đồng hồ của mình">NTP</dfn>, which is limited by network delay. <dfn data-en="the difference between what two machines' clocks say at the same instant" data-vn="độ chênh giữa đồng hồ của hai máy tại cùng một thời điểm">Clock skew</dfn> of milliseconds is normal, and a badly configured machine can be off by far more.</p>
+
+<h3>Why timestamps cannot order events</h3>
+<pre><code>Node A clock is 100 ms AHEAD of node B.
+
+real time   event                      timestamp written
+  0 ms      A sets status = "cooking"        100
+ 30 ms      B sets status = "picked_up"       30
+
+last-write-wins keeps "cooking". The newer write is lost.</code></pre>
+<p>No error is raised. If the gap between two writes can be smaller than the skew, their timestamps prove nothing about order.</p>
+
+<h2>4 · Logical clocks</h2>
+<p>Often you don't need the time. You need <dfn data-en="event X happened before event Y when X could have influenced Y, for example Y ran after receiving X's message" data-vn="X xảy ra trước Y khi X có thể đã ảnh hưởng tới Y, ví dụ Y chạy sau khi nhận message từ X">happens-before</dfn>. Two events where neither could know of the other are <dfn data-en="neither event knew about the other, whatever the wall clocks say" data-vn="hai sự kiện không biết gì về nhau, bất kể đồng hồ ghi giờ nào">concurrent</dfn>.</p>
+<p>A <dfn data-en="a counter that each node increments, sends with every message, and raises to at least the value it receives" data-vn="bộ đếm mỗi node tự tăng, gửi kèm message, và nâng lên ít nhất bằng giá trị nhận được">Lamport clock</dfn> captures this with one number:</p>
+<pre><code>on local event:     c = c + 1
+on send:            c = c + 1, attach c
+on receive(m):      c = max(c, m.c) + 1</code></pre>
+<p>If X happens-before Y, then X's number is smaller. The reverse is not true: a smaller number does not show that X came first. To detect concurrency you need a <dfn data-en="one counter per node, carried together, so two versions can be compared to see whether one includes the other or they conflict" data-vn="mỗi node một bộ đếm, đi cùng nhau, để so hai version xem cái này bao gồm cái kia hay đang xung đột">vector clock</dfn>, which grows with the number of writers.</p>
+<p>When one leader or one database row handles all writes to an item, a plain <dfn data-en="a number on a record that goes up by one on every change" data-vn="số trên record, tăng 1 sau mỗi lần đổi">version number</dfn> is enough, and it is the simplest choice.</p>
+
+<h2>5 · Where you've already met this</h2>
+<p>Kafka offsets (<code>dataeng/</code>) order messages within one partition by position, not by timestamp. EF Core's concurrency token (<code>backend/</code>) is a version number.</p>
+
+<h2>6 · Trade-off table: ordering events</h2>
+<div class="cmp-wrap">
+<table class="cmp">
+<thead><tr><th>Option</th><th>Choose it when</th><th>What it costs</th></tr></thead>
+<tbody>
+<tr><th>Wall-clock time</th><td>for display, logs, rough expiry</td><td>wrong order under skew</td></tr>
+<tr><th>Version on the row</th><td>one place accepts all writes for an item</td><td>that place must be reachable</td></tr>
+<tr><th>Lamport clock</th><td>you need one order that respects cause and effect</td><td>cannot tell which events were concurrent</td></tr>
+<tr><th>Vector clock</th><td>several replicas accept writes and conflicts must be found</td><td>more metadata; conflicts still need resolving</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2>7 · Design exercise</h2>
+<p><strong>Prompt.</strong> A food-delivery dispatch service runs 10 nodes, each assigning couriers for its own set of cities. Together they assign 580 orders/s, spread evenly. Nodes send a heartbeat every 1 s. Network round trip is under 50 ms for 99.9% of calls. Each node sometimes pauses for up to 3 s. (a) Choose a failure timeout and say what it costs. (b) Restaurant tablets and courier phones both send order status changes, and they can arrive out of order. How do you decide the current status? Write your answer first.</p>
+<details>
+<summary>Model answer</summary>
+<p><strong>(a) About 5 s of silence.</strong> A healthy node can be quiet for a 3 s pause plus up to 1 s until the next heartbeat plus network delay, so about 4 s. Five seconds leaves a margin. A 2 s timeout would declare healthy nodes dead on long pauses.</p>
+<p><strong>Cost.</strong> One node handles 580 ÷ 10 = 58 orders/s. A real crash leaves about 58 × 5 = 290 orders waiting before takeover even starts. That delay is acceptable for dispatch. If it were not, shorten the pauses first, then the timeout.</p>
+<p><strong>Still be safe when the guess is wrong.</strong> Make the assignment conditional in the database: <code>UPDATE orders SET courier_id = $1 WHERE id = $2 AND courier_id IS NULL</code>. Two nodes that both think they own a city cannot both assign one order. This protects that one field, not every kind of work a stale node might do.</p>
+<p><strong>(b) Do not compare device clocks.</strong> Phone clocks can be minutes off. Treat status as a state machine held on the order row: placed → cooking → ready → picked_up → delivered. Apply an event only if it moves the order forward from its current state, using a conditional update that also bumps the version. A late "cooking" after "picked_up" is ignored.</p>
+<p><strong>Edge cases.</strong> An event can arrive ahead of its predecessor: accept a forward jump if the business allows it, or hold the event and retry. Cancellation is not a simple step forward, so write its rule explicitly. Store the device time and the server receive time for support and analytics, but not for ordering.</p>
+</details>
+
+<h2>Check yourself</h2>
+<p>Answer from memory.</p>
+<div class="quiz">
+  <div class="q" data-why="The request may have been lost, delayed, or completed with the reply lost.">
+    <p class="stem">A write request times out. What do you know?</p>
+    <button class="opt" data-ok>Outcome is unknown</button>
+    <button class="opt">Write surely failed</button>
+    <button class="opt">Server surely crashed</button>
+  </div>
+  <div class="q" data-why="Wall clocks can jump when corrected. A monotonic clock only moves forward.">
+    <p class="stem">Which clock should measure a request's duration?</p>
+    <button class="opt" data-ok>The monotonic clock</button>
+    <button class="opt">The wall clock</button>
+    <button class="opt">The NTP server</button>
+  </div>
+  <div class="q" data-why="A shorter timeout treats ordinary pauses and slowness as death.">
+    <p class="stem">You shorten the failure timeout. What rises?</p>
+    <button class="opt" data-ok>False death alarms</button>
+    <button class="opt">Crash detection time</button>
+    <button class="opt">Network round trips</button>
+  </div>
+  <div class="q" data-why="Happens-before implies a smaller number, but a smaller number does not imply happens-before.">
+    <p class="stem">X has a smaller Lamport number than Y. Meaning?</p>
+    <button class="opt" data-ok>Y didn't precede X</button>
+    <button class="opt">X definitely caused Y</button>
+    <button class="opt">Both were surely concurrent</button>
+  </div>
+  <div class="q" data-why="Comparing vectors shows whether one version includes the other or neither does.">
+    <p class="stem">Which tool detects that two writes were concurrent?</p>
+    <button class="opt" data-ok>A vector clock</button>
+    <button class="opt">A Lamport clock</button>
+    <button class="opt">A wall clock</button>
+  </div>
+</div>
+
+<div class="interview">
+<p><strong>Say it out loud (2 minutes): "Service A calls service B to charge a customer and the call times out. What do you do?"</strong></p>
+<details>
+<summary>Key points and model answer</summary>
+<p>Hit: the outcome is unknown; idempotency key; bounded retries; a way to ask for the result; reconcile.</p>
+<p><em>"A timeout doesn't tell me whether the charge happened. I'd send every attempt with the same idempotency key, so retrying is safe, and retry a limited number of times with backoff. If it's still unclear, I'd mark the payment as pending rather than failed, then ask B for the status of that key or wait for its webhook. A periodic reconciliation job catches anything still pending. I would not create a new key, because that could charge twice."</em></p>
+</details>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> Kleppmann &amp; Riccomini, <em>Designing Data-Intensive Applications</em> (RESOURCES.md), the chapter "The Trouble with Distributed Systems", sections on unreliable networks and unreliable clocks (1st edition: Ch. 8). For logical clocks, see Kleppmann's free Cambridge <a href="https://www.cl.cam.ac.uk/teaching/2122/ConcDisSys/dist-sys-notes.pdf">Distributed Systems lecture notes</a> (RESOURCES.md).</p>
+
+<p class="next">New terms today are added to the <a href="../reference/glossary.html">glossary</a>.<br>
+<strong>Next lesson (Fri 1 Jan):</strong> retries, backoff, jitter and circuit breakers.<br><br>
+💬 Unsure about timeouts or logical clocks? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

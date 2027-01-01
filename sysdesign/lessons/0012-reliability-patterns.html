@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 12 · Retries, backoff, jitter &amp; circuit breakers</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+
+<p class="kicker">System Design · Lesson 12 · Concept · ~30–40 min · 1 Jan 2027</p>
+<h1>Retries, backoff, jitter and circuit breakers</h1>
+<p class="byline">Lesson 11 ended on "a timeout means I don't know". Today is what to do next without making the outage worse.</p>
+
+<div class="callout"><strong>The win today:</strong> you can give one dependency call a timeout, a retry rule and a failure limit, and show with arithmetic why each is there.</div>
+
+<h2>Recall: Lessons 4, 9 and 11</h2>
+<p>Answer before scrolling.</p>
+<div class="quiz">
+  <div class="q" data-why="Lesson 11: the request or the reply may be lost, or the work may still be running.">
+    <p class="stem">A charge call times out. The outcome is?</p>
+    <button class="opt" data-ok>Still unknown</button>
+    <button class="opt">Definitely failed</button>
+    <button class="opt">Definitely succeeded</button>
+  </div>
+  <div class="q" data-why="Lesson 4: a random offset on each TTL stops entries expiring at the same instant.">
+    <p class="stem">Many cache keys expire together. Best fix?</p>
+    <button class="opt" data-ok>Jitter the TTLs</button>
+    <button class="opt">Lengthen every timeout</button>
+    <button class="opt">Add sticky sessions</button>
+  </div>
+  <div class="q" data-why="Lesson 9: fail open allows the request when the check cannot run.">
+    <p class="stem">Redis is down and the limiter fails open. Result?</p>
+    <button class="opt" data-ok>Requests pass through</button>
+    <button class="opt">Requests get rejected</button>
+    <button class="opt">Requests wait queued</button>
+  </div>
+</div>
+
+<h2>1 · Slow is worse than down</h2>
+<p>A dead dependency returns an error fast. A slow one holds your threads, connections and memory while you wait. The number of requests in flight is about arrival rate × time each one takes:</p>
+<pre><code>in flight = requests per second × seconds per request
+
+100 req/s × 0.1 s =    10 in flight
+100 req/s × 10 s  = 1,000 in flight</code></pre>
+<p>Once the pool is full, requests that never touch the slow dependency fail too. That spread is a <dfn data-en="one component's failure overloads the next, which fails and overloads another" data-vn="lỗi lan dây chuyền: một thành phần hỏng làm quá tải thành phần kế tiếp">cascading failure</dfn>. So every network call gets a timeout. Pick it from the dependency's measured latency, a little above p99 or p99.9.</p>
+
+<h2>2 · Retries</h2>
+<p>A retry helps with a <dfn data-en="a short-lived error that is likely to be gone if you try again shortly" data-vn="lỗi tạm thời, thử lại sau một chút thường sẽ qua">transient failure</dfn>: a dropped packet, one bad instance, a 503. It does not help with a 400 or a 403, which will fail the same way again. A write is only safe to retry with the idempotency key from <code>backend/</code>.</p>
+<p>The danger: when the dependency is overloaded, retries add load exactly when it can least take it. This is a <dfn data-en="retries from many clients multiply traffic to a struggling service and keep it down" data-vn="retry từ nhiều client dồn lên làm service đang yếu không gượng dậy được">retry storm</dfn>. It also multiplies through layers:</p>
+<pre><code>gateway ──×3──► order service ──×3──► payment client ──×3──► provider
+
+1 user request  →  up to 3 × 3 × 3 = 27 calls at the bottom</code></pre>
+<p>Retry in <strong>one</strong> layer. Then cap the total with a <dfn data-en="a limit on retries as a share of normal traffic, so retries can only add a small fraction of extra load" data-vn="giới hạn số retry theo tỉ lệ traffic bình thường, nên retry chỉ làm tăng thêm một phần nhỏ tải">retry budget</dfn>, for example "retries may be at most 10% of requests" (the Google SRE book, chapter "Handling Overload", describes this; RESOURCES.md).</p>
+
+<h2>3 · Backoff and jitter</h2>
+<p><dfn data-en="waiting longer before each new attempt, usually doubling the wait up to a cap" data-vn="mỗi lần retry chờ lâu hơn, thường gấp đôi, tới một mức trần">Exponential backoff</dfn> gives the dependency time to recover. Alone it is not enough: clients that failed together wait the same time and return together. Adding <dfn data-en="a random amount added to a delay so that many clients do not act at the same instant" data-vn="độ lệch ngẫu nhiên để nhiều client không hành động cùng một lúc">jitter</dfn> spreads them out.</p>
+<pre><code>// Go: "full jitter". attempt starts at 0
+limit := min(maxDelay, base &lt;&lt; attempt)          // 100ms, 200ms, 400ms ...
+delay := time.Duration(rand.Int64N(int64(limit))) // math/rand/v2
+select {
+case &lt;-time.After(delay):
+case &lt;-ctx.Done():       // caller gave up: stop retrying
+    return ctx.Err()
+}</code></pre>
+<p>That <code>ctx</code> carries the <dfn data-en="the total time a whole request may take, shared by every step and attempt inside it" data-vn="tổng thời gian cho cả request, mọi bước và mọi lần thử dùng chung">timeout budget</dfn>. If the user's request has 3 s and 2.5 s are gone, a 1 s attempt is pointless. Pass the remaining time down to each call.</p>
+
+<h2>4 · Circuit breaker and bulkhead</h2>
+<p>A <dfn data-en="a wrapper that stops calling a failing dependency for a while and fails fast instead" data-vn="lớp bọc ngừng gọi dependency đang lỗi một thời gian và trả lỗi ngay">circuit breaker</dfn> stops you from paying a full timeout for a call that will almost surely fail.</p>
+<pre><code>            failure rate too high
+  CLOSED ─────────────────────────► OPEN
+  calls pass                        calls fail at once
+    ▲                                 │ wait (e.g. 10 s)
+    │ probes succeed                  ▼
+    └──────────────────────────── HALF-OPEN
+                                  a few probe calls
+                        (a probe fails → back to OPEN)</code></pre>
+<p>A <dfn data-en="a separate, limited pool of resources for each dependency, so one slow dependency cannot use them all" data-vn="chia pool tài nguyên riêng cho từng dependency để một cái chậm không ăn hết">bulkhead</dfn> caps how many calls to one dependency can be in flight. The timeout limits how long one call hurts; the bulkhead limits how many can hurt at once. When the cap is reached, reject immediately. That is <dfn data-en="deliberately rejecting some requests so the rest can still be served" data-vn="chủ động từ chối bớt request để phần còn lại vẫn được phục vụ">load shedding</dfn>.</p>
+
+<h2>5 · Where you've already met this</h2>
+<p>In .NET (<code>backend/</code>), <code>Microsoft.Extensions.Http.Resilience</code> bundles these around <code>HttpClient</code>. Check its retry settings before using it for POST: the standard handler retries unsafe methods unless you turn that off. Airflow's task <code>retries</code> with exponential backoff (<code>dataeng/</code>) is the same idea at batch speed.</p>
+
+<h2>6 · Trade-off table</h2>
+<div class="cmp-wrap">
+<table class="cmp">
+<thead><tr><th>Tool</th><th>Choose it when</th><th>What it costs</th></tr></thead>
+<tbody>
+<tr><th>Timeout</th><td>always, on every network call</td><td>too short abandons work that would have succeeded</td></tr>
+<tr><th>Retry + backoff + jitter</th><td>errors are transient and the call is idempotent</td><td>extra load and extra latency</td></tr>
+<tr><th>Retry budget</th><td>many clients call the same service</td><td>some requests that could have recovered fail</td></tr>
+<tr><th>Circuit breaker</th><td>the dependency fails for seconds or longer</td><td>rejects calls that might work; thresholds need tuning</td></tr>
+<tr><th>Bulkhead</th><td>several dependencies share one process</td><td>capacity sits idle in one pool while another is full</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2>7 · Design exercise</h2>
+<p><strong>Prompt.</strong> The food-delivery checkout service handles 200 orders/s at peak. Each order calls a payment provider (p50 200 ms, p99 800 ms). Checkout must answer within 3 s. The process has 500 concurrent request slots, shared with menu browsing. One evening the provider starts taking 30 s per call for five minutes. (a) What happens with no protection? (b) Choose the timeout, retry rule, bulkhead size and breaker settings. (c) What does the customer see? Write your answer first.</p>
+<details>
+<summary>Model answer</summary>
+<p><strong>(a)</strong> Payment calls would need 200 × 30 = 6,000 slots. There are 500, so they fill in about 500 ÷ 200 = 2.5 s. Menu browsing then fails too.</p>
+<p><strong>(b) Timeout:</strong> 1 s per attempt, just above p99. <strong>Retry:</strong> at most one, after a jittered delay of up to 200 ms, with the same idempotency key, only in this layer, and under a 10% budget (at most about 20 extra calls/s). Worst case is about 1 + 0.2 + 1 = 2.2 s, inside 3 s.</p>
+<p><strong>Bulkhead:</strong> 250 slots for payment. Normal use is roughly 200 × 0.25 = 50, so this leaves plenty of headroom and still keeps 250 for browsing. Timeouts alone are not enough: 200 × 2.2 = 440 slots would be in use.</p>
+<p><strong>Breaker:</strong> open when more than half of at least 20 calls in 10 s fail; stay open 10 s; then allow 5 probes. These are starting values to tune against real traffic.</p>
+<p><strong>(c)</strong> While the breaker is open, fail fast: "Payment is unavailable, try again shortly", or accept the order as <em>payment pending</em> if the business allows it. Never mark it paid. Calls that already timed out have an unknown result, so keep them pending and reconcile with the provider.</p>
+</details>
+
+<h2>Check yourself</h2>
+<p>Answer from memory.</p>
+<div class="quiz">
+  <div class="q" data-why="Each layer multiplies the one above: 3 × 3 × 3.">
+    <p class="stem">Three layers each try three times. Worst case at the bottom?</p>
+    <button class="opt" data-ok>Twenty-seven calls</button>
+    <button class="opt">Nine calls</button>
+    <button class="opt">Three calls</button>
+  </div>
+  <div class="q" data-why="Without randomness, clients that failed together retry together.">
+    <p class="stem">Why add jitter to exponential backoff?</p>
+    <button class="opt" data-ok>Spreads retries out</button>
+    <button class="opt">Shortens every wait</button>
+    <button class="opt">Guarantees eventual success</button>
+  </div>
+  <div class="q" data-why="503 signals a temporary condition. 400 and 403 will fail the same way again.">
+    <p class="stem">Which response is worth retrying?</p>
+    <button class="opt" data-ok>A 503 response</button>
+    <button class="opt">A 400 response</button>
+    <button class="opt">A 403 response</button>
+  </div>
+  <div class="q" data-why="An open breaker rejects without calling the dependency.">
+    <p class="stem">The breaker is open and a call arrives. What happens?</p>
+    <button class="opt" data-ok>It fails immediately</button>
+    <button class="opt">It waits longer</button>
+    <button class="opt">It retries twice</button>
+  </div>
+  <div class="q" data-why="A bulkhead caps what one dependency may occupy, so others keep working.">
+    <p class="stem">What does a bulkhead cap?</p>
+    <button class="opt" data-ok>One dependency's resources</button>
+    <button class="opt">Total request retries</button>
+    <button class="opt">Each caller's rate</button>
+  </div>
+</div>
+
+<div class="interview">
+<p><strong>Say it out loud (2 minutes): "One downstream service gets slow and your whole API goes down. Why, and how do you prevent it?"</strong></p>
+<details>
+<summary>Key points and model answer</summary>
+<p>Hit: in-flight requests pile up; shared pool exhaustion; timeouts; bulkhead; breaker; retries in one layer with backoff and jitter.</p>
+<p><em>"Slow calls stay in flight longer, so at the same request rate they occupy far more threads and connections until the shared pool is empty and unrelated endpoints fail. I'd set a timeout from the dependency's p99, give it its own concurrency limit, and put a circuit breaker in front so we fail fast while it's unhealthy. I'd retry only idempotent calls, in one layer, with jittered backoff and a budget, so our retries don't keep it down."</em></p>
+</details>
+</div>
+
+<h2>Go deeper</h2>
+<p><strong>Primary source:</strong> the Amazon Builders' Library article <em>Timeouts, retries, and backoff with jitter</em> (<a href="https://aws.amazon.com/builders-library/">Builders' Library</a>, RESOURCES.md).</p>
+
+<p class="next">New terms today are added to the <a href="../reference/glossary.html">glossary</a>.<br>
+<strong>Next lesson (Mon 4 Jan):</strong> design exercise, a news feed.<br><br>
+💬 Unsure where the retry should live in your own system? Ask your teacher (the agent) in a session; the next lesson adapts to it. Hỏi bằng tiếng Việt cũng được.</p>
+
+<script src="../assets/gloss.js"></script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</body>
+</html>

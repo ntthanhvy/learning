@@ -96,3 +96,6 @@ See `learning-records/0001-baseline-strong-single-service-new-distributed.md`.
 - 2026-12-30: Lesson 11 (networks and clocks) generated and recorded. The DB
   read was not available (bin/query-progress needs approval), so pacing used
   learning-records only and recall questions were not based on quiz data.
+- 2027-01-01: Lesson 12 (retries, backoff, jitter, circuit breakers) generated and
+  recorded. Both DB read forms were refused, so pacing used learning-records and
+  assets/progress.js (generated 12-31: no sysdesign quiz activity listed).

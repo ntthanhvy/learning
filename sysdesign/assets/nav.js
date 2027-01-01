@@ -21,6 +21,7 @@
     { n: 9, date: "2026-12-25", title: "Design exercise: distributed rate limiter", file: "lessons/0009-design-distributed-rate-limiter.html" },
     { n: 10, date: "2026-12-28", title: "Partitioned indexes & request routing", file: "lessons/0010-secondary-indexes-and-request-routing.html" },
     { n: 11, date: "2026-12-30", title: "Partial failure: networks & clocks", file: "lessons/0011-unreliable-networks-and-clocks.html" },
+    { n: 12, date: "2027-01-01", title: "Retries, backoff, jitter & circuit breakers", file: "lessons/0012-reliability-patterns.html" },
   ];
 
   const REFS = [

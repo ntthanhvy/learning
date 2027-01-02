@@ -2242,3 +2242,7 @@ by the user there; they apply here identically.
   clean), nothing authored, `last_generated` unchanged. Progress DB read refused;
   used learning-records and assets/progress.js (12-31: no rust activity after
   2026-07-11). The 12-24 question is still open.
+- 2027-01-02 (headless run): rust due; standing quiz+kata left as is (`node --check`
+  clean), nothing authored, `last_generated` unchanged. Progress DB read needs
+  approval; used learning-records and assets/progress.js. The 12-24 question is
+  still open.
